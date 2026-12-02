@@ -275,8 +275,10 @@ def main():
         }
         if arch.is_sm120:
             from sash.kernels import sm120_fmha
-            sm120_fmha._check_cutlass_dsl_version()
-            sm120_ready = True
+
+            sm120_ready = sm120_fmha.is_available()
+            result['sm120_fmha'] = ('available' if sm120_ready else
+                                   'skipped (CuTeDSL unavailable; using portable paged FP8 prefill)')
         else:
             result['sm120_fmha'] = f'skipped (requires SM120; found SM{capability[0]}{capability[1]})'
     if args.smoke:

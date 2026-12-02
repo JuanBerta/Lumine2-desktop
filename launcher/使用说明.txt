@@ -1,5 +1,7 @@
-Lumine2 Windows 一键包
-====================
+Lumine 2 一键包
+=================
+
+用于 Windows 上的 AI 游戏控制，内置《原神》《赛博朋克 2077》和《漫威蜘蛛侠 2》的游戏提示模板。
 
 开始使用
 --------
@@ -38,18 +40,17 @@ Lumine2 Windows 一键包
 
 官方链接
 --------
-  Lumine2 上游：https://github.com/LumineResearch/Lumine2
+  Lumine 2 上游：https://github.com/LumineResearch/Lumine2
   模型仓库：https://huggingface.co/LumineResearch/Lumine2
   NVIDIA 驱动：https://www.nvidia.com/Download/index.aspx
   Microsoft WebView2：https://developer.microsoft.com/microsoft-edge/webview2/
   Microsoft VC++ x64：https://aka.ms/vs/17/release/vc_redist.x64.exe
   PyTorch：https://pytorch.org/
   Windows 更新帮助：https://support.microsoft.com/windows/92c2b22a-5c7c-d9b3-6d2f-0fc2b6c702b
-  原神官网：https://ys.mihoyo.com/main/
 
 运行记录
 --------
   默认在包内 models\Lumine2 下载模型。data\logs 为日志，data\execution_data 保存游戏画面和操作记录。
   运行时请值守，分享日志或录屏前请检查其中的游戏账号和画面。请遵守游玩的游戏服务条款。
-  Lumine2 代码许可证见 LICENSE。桌面界面使用 Pudding UI，相关源码与 GPL-3.0 许可见 panel\source。
+  Lumine 2 代码许可证见 LICENSE。桌面界面使用 Pudding UI，相关源码与 GPL-3.0 许可见 panel\source。
   其余依赖的许可证随运行环境分发。游戏版权归各开发商所有。

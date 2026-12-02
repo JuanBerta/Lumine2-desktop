@@ -159,6 +159,12 @@ def run_capture(cmd: list[str], timeout: int = 30) -> tuple[int, str, str]:
     return p.returncode, decode(p.stdout), decode(p.stderr)
 
 
+def running_images() -> set[str]:
+    import psutil
+
+    return {(process.info["name"] or "").casefold() for process in psutil.process_iter(["name"])}
+
+
 def child_env(extra: dict | None = None) -> dict:
     """Environment for the panel/server/client processes, pointing at this package."""
     scratch = DATA / "tmp"

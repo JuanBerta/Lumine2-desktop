@@ -16,7 +16,7 @@ from time import monotonic
 from urllib.parse import unquote, urlsplit
 
 import downloader
-from common import DATA, LOGS, RUNTIME_DEPS, RUNTIME_MANIFEST, RUNTIME_PY, RUNTIME_READY
+from common import DATA, LOGS, RUNTIME_DEPS, RUNTIME_MANIFEST, RUNTIME_PY, RUNTIME_READY, SERVER_DIR
 from common import child_env, fmt_bytes, runtime_ready
 from downloader import Stopped
 
@@ -32,6 +32,8 @@ WHEEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.+-]*\.whl")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 
 VERIFY_CODE = """
+import sash
+
 import cv2, fastapi, fla, gymnasium, orjson, safetensors, torch, torchvision
 import transformers, triton, uvicorn, win32api, win32gui, windows_capture
 assert torch.version.cuda == '13.0', '未加载 CUDA 13.0 版 PyTorch'
@@ -381,7 +383,8 @@ def prepare(stop, *, client_only=False) -> None:
         with RUNTIME_LOG.open("a", encoding="utf-8") as log:
             log.write("正在验证运行环境…\n")
         _version_check((file["pin"] for file in wheels), target)
-        verify_env = dict(env, LUMINE_RUNTIME_DEPS=str(target), TRITON_CACHE_DIR=str(DATA / "triton"))
+        verify_env = dict(env, LUMINE_RUNTIME_DEPS=str(target), PYTHONPATH=str(SERVER_DIR),
+                          TRITON_CACHE_DIR=str(DATA / "triton"))
         failure = ("客户端环境验证失败。请检查 VC++ 运行库，然后重试。" if client_only else
                    "运行环境验证失败。请检查 NVIDIA 显卡驱动与 VC++ 运行库，然后重试。")
         _run(["-c", verify_code], verify_env, stop, failure=failure)

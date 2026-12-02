@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Button } from '@pudding/ui/Button';
+import { FormField } from '@pudding/ui/FormField';
+import { Checkbox } from '@pudding/ui/controls/Checkbox';
 import { Select } from '@pudding/ui/controls/Select';
 import { SlidingTabs } from '@pudding/ui/controls/SlidingTabs';
+import { TextField } from '@pudding/ui/controls/TextField';
 import { MotionSwitch } from '@pudding/ui/controls/MotionSwitch';
 import { ConfirmDialog } from '@pudding/ui/overlay/ConfirmDialog';
 import { Dialog } from '@pudding/ui/overlay/Dialog';
@@ -11,9 +14,10 @@ import { PlayIcon, StopIcon, FolderIcon, SettingsIcon } from '@pudding/ui/icons/
 import '@pudding/ui/styles.css';
 import '@pudding/ui/motion.css';
 import brandIcon from '../../launcher/lumine2.ico';
+import { GameOverlay } from './GameOverlay';
 import './app.css';
 
-const productName = 'Lumine2原神一键包';
+const productName = 'Lumine 2 一键包';
 const brandIconUrl = new URL(brandIcon, import.meta.url).href;
 const protocol = 'lumine2-windows-panel/1';
 const gameTitles = {
@@ -34,10 +38,11 @@ const tabs = [
   { id: 'setup', name: '环境与模型', icon: <SettingsIcon /> },
   { id: 'play', name: '游戏控制', icon: <PlayIcon /> },
 ];
+const serverTabs = [tabs[0], { ...tabs[1], name: '模型服务' }];
 const runModes = [
-  { value: 'local', label: '本机一体' },
-  { value: 'server', label: '仅服务端' },
-  { value: 'client', label: '仅客户端' },
+  { id: 'local', name: '本机一体' },
+  { id: 'server', name: '仅服务端' },
+  { id: 'client', name: '仅客户端' },
 ];
 const gb = size => `${(size / 1e9).toFixed(1)} GB`;
 const vram = size => `${(size / 1024).toFixed(1)} GB`;
@@ -69,7 +74,7 @@ async function post(path, body = {}) {
   return result;
 }
 
-function Badge({ tone = 'info', pulse = false, children }) {
+function StatusBadge({ tone = 'info', pulse = false, children }) {
   return <span className="badge" data-tone={tone} data-pulse={pulse}>{children}</span>;
 }
 
@@ -123,7 +128,7 @@ function CheckList({ rows }) {
       <details open={row.level === 'fail' || undefined}>
         <summary>
           <span>{row.title}</span>
-          {row.level !== 'ok' && <Badge tone={row.level}>{labels[row.level]}</Badge>}
+          {row.level !== 'ok' && <StatusBadge tone={row.level}>{labels[row.level]}</StatusBadge>}
         </summary>
         <div className="check-detail">
           {row.detail && <p>{row.detail}</p>}
@@ -144,7 +149,7 @@ function CheckRows({ setup, blocked, working, perform }) {
   return <section className="surface checks" aria-labelledby="checks-title">
     <div className="heading">
       <h2 id="checks-title">环境检测</h2>
-      {setup?.phase === 'checking' && <Badge pulse>检查中</Badge>}
+      {setup?.phase === 'checking' && <StatusBadge pulse>检查中</StatusBadge>}
     </div>
     {!rows.length && <div className="empty" role="status">
       {setup?.error ? '环境检测未完成，可重新检测。' : '正在检查 Windows 运行环境…'}
@@ -171,9 +176,9 @@ function RuntimeSetup({ runtime, installing, working, blocked, perform, clientOn
   return <section className="surface" aria-labelledby="runtime-title">
     <div className={ready && !installing ? 'heading heading-compact' : 'heading'}>
       <h2 id="runtime-title">{title}</h2>
-      <Badge tone={ready ? 'ok' : 'info'} pulse={installing}>
+      <StatusBadge tone={ready ? 'ok' : 'info'} pulse={installing}>
         {installing ? transferLabels[progress?.stage] || '正在准备' : ready ? '已就绪' : '待下载'}
-      </Badge>
+      </StatusBadge>
     </div>
     {installing ? <>
       <TransferProgress label={title + '进度'} progress={progress} detail={runtime.detail} />
@@ -235,10 +240,10 @@ function Setup({ setup, server, blocked, perform, open, start, mode, showPlay })
           blocked={blocked} perform={perform} />}
         <section className="surface model" aria-labelledby="model-title">
           <div className="heading">
-            <h2 id="model-title">Lumine2 模型</h2>
-            <Badge tone={complete && !modelWorking ? 'ok' : 'info'} pulse={modelWorking}>
+            <h2 id="model-title">Lumine 2 模型</h2>
+            <StatusBadge tone={complete && !modelWorking ? 'ok' : 'info'} pulse={modelWorking}>
               {modelWorking ? transferLabels[progress?.stage] || setupLabels[phase] : modelStatus}
-            </Badge>
+            </StatusBadge>
           </div>
           <p className="muted model-source">
             {setup?.bytes > 0 && <span>{gb(setup.bytes)}</span>}
@@ -301,7 +306,7 @@ function Play({ snapshot, settings, setSettings, blocked, perform, runtimeNeeded
     <div className={mode === 'local' ? 'play-grid' : 'play-grid single'}>
       {mode !== 'server' && <section className="surface" aria-labelledby="game-title">
         <div className="heading"><h2 id="game-title">游戏任务</h2>
-          <Badge tone={running && !waitingForGame ? 'ok' : client?.state === 'error' ? 'fail' : 'info'} pulse={client?.state === 'countdown'}>{clientLabels[client?.state] || '待开始'}</Badge></div>
+          <StatusBadge tone={running && !waitingForGame ? 'ok' : client?.state === 'error' ? 'fail' : 'info'} pulse={client?.state === 'countdown'}>{clientLabels[client?.state] || '待开始'}</StatusBadge></div>
         <form onSubmit={event => {
           event.preventDefault();
           if (blocked || running || !canPlay) return;
@@ -310,12 +315,12 @@ function Play({ snapshot, settings, setSettings, blocked, perform, runtimeNeeded
         }}>
           {remote && <>
             <div className="fields">
-              <label className="field">服务端 IPv4 地址<input type="text" inputMode="decimal" maxLength="15"
+              <FormField className="field" label="服务端 IPv4 地址"><TextField type="text" inputMode="decimal" maxLength={15}
                 required placeholder="192.168.1.20" value={settings.remoteHost} disabled={blocked || running}
-                onChange={event => { setConnectionOk(false); edit({ remoteHost: event.target.value }); }} /></label>
-              <label className="field">服务端端口<input type="number" min="1" max="65535" step="1" required
+                onChange={event => { setConnectionOk(false); edit({ remoteHost: event.target.value }); }} /></FormField>
+              <FormField className="field" label="服务端端口"><TextField type="number" min={1} max={65535} step={1} required
                 value={settings.remotePort} disabled={blocked || running}
-                onChange={event => { setConnectionOk(false); edit({ remotePort: event.target.value }); }} /></label>
+                onChange={event => { setConnectionOk(false); edit({ remotePort: event.target.value }); }} /></FormField>
             </div>
             <div className="actions">
               <Button type="button" disabled={blocked || running || !validEndpoint} onClick={async () => {
@@ -329,15 +334,17 @@ function Play({ snapshot, settings, setSettings, blocked, perform, runtimeNeeded
             <div className="field"><span>游戏</span><Select label="游戏" value={settings.game} disabled={blocked || running}
               options={games.map(game => ({ value: game.id, label: gameTitles[game.id] || game.id }))}
               onChange={id => edit({ game: id, instruction: games.find(game => game.id === id).instruction })} /></div>
-            <label className="field">倒计时（秒）<input type="number" min="0" max="60" step="1" required value={settings.delay}
-              disabled={blocked || running} onChange={event => edit({ delay: event.target.value })} /></label>
+            <FormField className="field" label="倒计时（秒）"><TextField type="number" min={0} max={60} step={1}
+              required value={settings.delay} disabled={blocked || running}
+              onChange={event => edit({ delay: event.target.value })} /></FormField>
           </div>
-          <label className="field instruction">任务指令<textarea value={settings.instruction} maxLength="8000" rows="5"
+          <FormField className="field instruction" label="任务指令"><TextField multiline value={settings.instruction} maxLength={8000} rows={5}
             placeholder="例如：走到前面发光的传送锚点，到了就停下" disabled={blocked || running}
-            onChange={event => edit({ instruction: event.target.value })} /></label>
-          <label className="checkbox-field"><input type="checkbox" checked={settings.logOverlay}
-            disabled={blocked || running} onChange={event => edit({ logOverlay: event.target.checked })} />
-            在游戏画面上显示客户端日志</label>
+            onChange={event => edit({ instruction: event.target.value })} /></FormField>
+          <div className="overlay-option">
+            <Checkbox label="在游戏画面上显示客户端日志" checked={settings.logOverlay}
+              disabled={blocked || running} onChange={logOverlay => edit({ logOverlay })} />
+          </div>
           <div className="actions">
             {running ? <Button type="button" onClick={() => perform('/api/client/stop')} disabled={blocked}><StopIcon />停止</Button>
               : remote && runtimeNeeded ? <Button type="button" onClick={showSetup}>去准备客户端环境</Button>
@@ -350,7 +357,7 @@ function Play({ snapshot, settings, setSettings, blocked, perform, runtimeNeeded
       </section>}
       {mode !== 'client' && <section className="surface" aria-labelledby="server-title">
         <div className="heading"><h2 id="server-title">模型服务</h2>
-          <Badge tone={ready ? 'ok' : server?.state === 'error' ? 'fail' : 'info'} pulse={modelPending}>{serverLabels[server?.state] || '未启动'}</Badge></div>
+          <StatusBadge tone={ready ? 'ok' : server?.state === 'error' ? 'fail' : 'info'} pulse={modelPending}>{serverLabels[server?.state] || '未启动'}</StatusBadge></div>
         <dl className="vram">
           <div><dt>显卡总体</dt><dd>{gpu ? `${vram(gpu.used_mb)} / ${vram(gpu.total_mb)}` : '—'}</dd></div>
           <div><dt>模型显存</dt><dd>{offload ? vram(offload.reserved_mb) : '—'}</dd></div>
@@ -364,16 +371,17 @@ function Play({ snapshot, settings, setSettings, blocked, perform, runtimeNeeded
             max_len: Number(settings.context), port: Number(settings.serverPort) });
         }}>
           <div className="fields">
-            <label className="field">显存安全余量（GB）<input type="number" min="0.25" max="8" step="any" required value={settings.margin}
-              disabled={blocked || modelPending} onChange={event => edit({ margin: event.target.value })} /></label>
+            <FormField className="field" label="显存安全余量（GB）"><TextField type="number" min={0.25} max={8} step="any"
+              required value={settings.margin} disabled={blocked || modelPending}
+              onChange={event => edit({ margin: event.target.value })} /></FormField>
             <div className="field"><span>上下文长度</span><Select label="上下文长度" value={settings.context} disabled={blocked || modelPending}
               options={[16384, 32768, 49152].map(value => ({ value: String(value), label: String(value) }))}
               onChange={context => edit({ context })} /></div>
           </div>
           <div className="fields">
-            <label className="field">监听端口<input type="number" min="1" max="65535" step="1" required
+            <FormField className="field" label="监听端口"><TextField type="number" min={1} max={65535} step={1} required
               value={settings.serverPort} disabled={blocked || modelPending}
-              onChange={event => edit({ serverPort: event.target.value })} /></label>
+              onChange={event => edit({ serverPort: event.target.value })} /></FormField>
             <div className="field"><span>监听地址</span><code>{server?.listen_host}{server?.pid ? `:${snapshot.settings.server_port}` : ''}</code></div>
           </div>
           <div className="actions">
@@ -402,17 +410,26 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [offline, setOffline] = useState(false);
   const [error, setError] = useState('');
+  const [update, setUpdate] = useState({ phase: 'idle' });
   const [settings, setSettings] = useState({ game: '', instruction: '', delay: 5, margin: 1.5, context: '32768',
     serverPort: 8000, remoteHost: '', remotePort: 8000, logOverlay: false });
   const firstSnapshot = useRef(true);
   const startAfterPreparation = useRef(null);
   const requestGeneration = useRef(0);
+  const workspace = useRef(null);
+
+  useLayoutEffect(() => {
+    workspace.current?.focus({ preventScroll: true });
+  }, []);
 
   useEffect(() => {
     const host = window.chrome?.webview;
-    const chosen = event => { if (typeof event.data === 'string') setPath(event.data); };
-    host?.addEventListener('message', chosen);
-    return () => host?.removeEventListener('message', chosen);
+    const receive = ({ data }) => {
+      if (typeof data === 'string') setPath(data);
+      else if (data?.channel === 'release-update') setUpdate(data);
+    };
+    host?.addEventListener('message', receive);
+    return () => host?.removeEventListener('message', receive);
   }, []);
   useEffect(() => {
     let disposed = false;
@@ -511,12 +528,16 @@ function App() {
 
   const blocked = !snapshot || offline || busy;
   const mode = snapshot?.settings.mode || 'local';
-  const modeLocked = blocked || Boolean(snapshot?.server?.pid)
+  const modeLocked = !snapshot || offline || Boolean(snapshot?.server?.pid)
     || ['running', 'waiting_focus', 'countdown'].includes(snapshot?.client?.state)
     || (setup?.phase !== 'checking' && Boolean(setupLabels[setup?.phase]));
   const runtimeNeeded = setup?.runtime?.state === 'needed';
   const modelNeeded = setup?.model.state !== 'ok';
-  return <div className="workspace">
+  const host = window.chrome?.webview;
+  const installing = update.phase === 'installing';
+  const updating = installing || ['checking', 'downloading'].includes(update.phase);
+  const updateReady = update.phase === 'ready';
+  return <div ref={workspace} className="workspace" tabIndex={-1}>
     <div className="workspace-page">
       <header className="workspace-header">
         <div className="brand">
@@ -526,19 +547,20 @@ function App() {
             {snapshot?.version && <small className="brand-version">v{snapshot.version}</small>}
           </div>
         </div>
-        <SlidingTabs items={mode === 'server' ? [tabs[0], { ...tabs[1], name: '模型服务' }] : tabs}
+        <SlidingTabs items={mode === 'server' ? serverTabs : tabs}
           value={view} onChange={setView} ariaLabel={productName + '面板'} />
+        <Button type="button" variant="subtle" className="workspace-settings" onClick={() => setDialog('settings')}>
+          <SettingsIcon />设置
+        </Button>
       </header>
       <main>
         <fieldset className="run-mode" disabled={modeLocked}>
           <legend>运行模式</legend>
-          <div>
-            {runModes.map(option => <label key={option.value}>
-              <input type="radio" name="run-mode" value={option.value} checked={mode === option.value}
-                onChange={() => { startAfterPreparation.current = null; void perform('/api/mode', { mode: option.value }); }} />
-              <span>{option.label}</span>
-            </label>)}
-          </div>
+          <SlidingTabs items={runModes} value={mode} ariaLabel="运行模式" onChange={nextMode => {
+            if (busy || modeLocked || mode === nextMode) return;
+            startAfterPreparation.current = null;
+            void perform('/api/mode', { mode: nextMode });
+          }} />
         </fieldset>
         {error && <div className="notice error" role="alert">{error}</div>}
         {offline && <div className="notice error" role="alert">面板连接中断。请重新打开「{productName}.exe」。</div>}
@@ -554,12 +576,34 @@ function App() {
     <footer className="workspace-credit">
       made by <a href="https://github.com/zaodonganqi" target="_blank" rel="noreferrer">躁动的氨气</a>
     </footer>
+    <Dialog compact open={dialog === 'settings'} title="设置" onClose={() => setDialog(null)}
+      footer={<>
+        <Button type="button" variant="subtle" onClick={() => setDialog(null)}>关闭</Button>
+        <Button type="button" variant="primary" disabled={!host || updating} onClick={() => {
+          if (updateReady) host.postMessage('update:install');
+          else {
+            setUpdate({ phase: 'checking', detail: '正在检查 GitHub Release…' });
+            host.postMessage('update:check');
+          }
+        }}>{updateReady ? '安装并重启' : installing ? '安装中' : '检查更新'}</Button>
+      </>}>
+      <div className="update-settings">
+        <h2>软件更新</h2>
+        {snapshot?.version && <p className="muted">当前版本 v{snapshot.version}</p>}
+        {update.version && <p>更新版本 v{update.version}</p>}
+        <p role="status" className={update.phase === 'error' ? 'error' : 'muted'}>{update.detail}</p>
+        {update.phase === 'downloading' && update.total > 0 && <>
+          <progress aria-label="安装包下载进度" max={update.total} value={boundedProgress(update.done, update.total)} />
+          <small className="muted">{formatSize(update.done)} / {formatSize(update.total)}</small>
+        </>}
+      </div>
+    </Dialog>
     <ConfirmDialog open={dialog === 'prepare-runtime'} title="准备首次运行" confirmLabel="下载并启动" onClose={() => setDialog(null)} onConfirm={() => {
       setDialog(null);
       void prepareForStart('runtime');
     }}>
       <p>将下载并安装推理依赖{setup?.runtime?.download_bytes ? `，约 ${gb(setup.runtime.download_bytes)}` : ''}。</p>
-      {setup?.model.state !== 'ok' && <p>环境就绪后，将从 Hugging Face 下载约 {gb(setup?.bytes || 0)} 的 Lumine2 模型。</p>}
+      {setup?.model.state !== 'ok' && <p>环境就绪后，将从 Hugging Face 下载约 {gb(setup?.bytes || 0)} 的 Lumine 2 模型。</p>}
     </ConfirmDialog>
     <ConfirmDialog open={dialog === 'download'} title="下载 Lumine2 模型" confirmLabel="下载并启动" onClose={() => setDialog(null)} onConfirm={() => {
       setDialog(null);
@@ -579,7 +623,7 @@ function App() {
         setDialog(null);
         void perform('/api/setup/import', { path: path.trim() });
       }}>
-        <input aria-label="模型目录" value={path} placeholder={'例如 D:\\Models\\Lumine2'}
+        <TextField aria-label="模型目录" value={path} placeholder={'例如 D:\\Models\\Lumine2'}
           onChange={event => setPath(event.target.value)} />
         <Button type="button" disabled={blocked} onClick={() => {
           if (window.chrome?.webview) window.chrome.webview.postMessage('browse');
@@ -590,4 +634,5 @@ function App() {
   </div>;
 }
 
-createRoot(document.getElementById('root')).render(<App />);
+const overlay = new URLSearchParams(window.location.search).get('view') === 'game-overlay';
+createRoot(document.getElementById('root')).render(overlay ? <GameOverlay /> : <App />);

@@ -17,7 +17,7 @@ from pathlib import Path
 
 import downloader
 import runtime_setup
-from common import DATA, HOME, RUNTIME_PY, fmt_bytes, model_dir, run_capture
+from common import CLIENT_DIR, DATA, HOME, RUNTIME_PY, fmt_bytes, model_dir, run_capture, running_images
 
 OK, INFO, WARN, FAIL = "ok", "info", "warn", "fail"
 
@@ -29,8 +29,7 @@ LINKS = {
     "triton": ("Triton 官网", "https://github.com/triton-lang/triton"),
     "python": ("Python 官网", "https://www.python.org/downloads/release/python-3130/"),
     "hf_model": ("模型主页（Hugging Face 官方）", "https://huggingface.co/LumineResearch/Lumine2"),
-    "project": ("Lumine2 项目主页（GitHub）", "https://github.com/LumineResearch/Lumine2"),
-    "genshin": ("原神官网", "https://ys.mihoyo.com/main/"),
+    "project": ("Lumine 2 项目主页（GitHub）", "https://github.com/LumineResearch/Lumine2"),
     "pagefile": ("微软：自动管理页面文件", "https://support.microsoft.com/zh-cn/windows/5767ef23-4859-4e31-9f6d-9b2f9a1b1e26"),
     "windows_update": ("微软：更新 Windows", "https://support.microsoft.com/zh-cn/windows/643e972c-4a6c-9b0e-4b3a-9b3f9a1c0e3d"),
 }
@@ -317,11 +316,18 @@ def check_display() -> Check:
 
 
 def check_game() -> Check:
-    code, out, _ = run_capture(["tasklist", "/FI", "IMAGENAME eq YuanShen.exe", "/NH"], timeout=15)
-    if "yuanshen.exe" in out.casefold() or "genshinimpact.exe" in run_capture(
-            ["tasklist", "/FI", "IMAGENAME eq GenshinImpact.exe", "/NH"], timeout=15)[1].casefold():
-        return Check("game", OK, "原神正在运行", "可以在控制面板里点「开始」。")
-    return Check("game", INFO, "原神没有运行", "启动原神并进入可操作的界面后，再在控制面板里点「开始」。", links=("genshin",))
+    try:
+        config = json.loads((CLIENT_DIR / "config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return Check("game", INFO, "游戏配置无法读取", "请重新运行一键包补齐游戏配置。")
+    configured = {
+        game["process_name"].casefold()
+        for game in config.get("games", {}).values()
+        if game.get("process_name")
+    }
+    if configured & running_images():
+        return Check("game", OK, "已检测到游戏正在运行", "进入可操作画面后，在「游戏控制」选择对应游戏并开始任务。")
+    return Check("game", INFO, "尚未检测到运行中的游戏", "打开要玩的游戏并进入可操作画面，再在「游戏控制」开始任务。")
 
 
 def configured_port(name: str, default: int) -> int:

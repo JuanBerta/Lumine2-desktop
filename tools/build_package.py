@@ -35,7 +35,7 @@ DEV_PY = Path(os.path.realpath(DEV_PY))              # uv installs it through a 
 PIP_CACHE = SERVER / ".install-cache" / "pip"
 TRITON_CACHE = SERVER / ".install-cache" / "triton"
 PACKAGE_NAME = "Lumine2-1.0-windows-x64"
-PRODUCT_NAME = "Lumine2原神一键包"
+PRODUCT_NAME = "Lumine 2 一键包"
 VERSION_FILE = ROOT / "launcher" / "version.txt"
 BRAND_FILE = ROOT / "launcher" / "LauncherBrand.cs"
 APP_ICON = ROOT / "launcher" / "lumine2.ico"
@@ -143,7 +143,8 @@ def compile_entry(out: Path, version_source: Path) -> None:
                     "/reference:System.Windows.Forms.dll", "/reference:System.Net.Http.dll",
                     "/reference:System.Web.Extensions.dll", *[f"/reference:{file}" for file in managed],
                     f"/out:{out / 'Lumine2.exe'}", f"/win32icon:{APP_ICON}", str(BRAND_FILE), str(version_source),
-                    str(ROOT / "launcher" / "EntryPoint.cs")], check=True,
+                    *[str(ROOT / "launcher" / name) for name in
+                      ("EntryPoint.cs", "ReleaseUpdate.cs", "GameOverlayWindow.cs")]], check=True,
                    env=dict(os.environ, TEMP=str(scratch), TMP=str(scratch)))
     copy_files([*managed, loader], out)
     sdk_licenses = out / "runtime" / "webview2"
@@ -379,7 +380,7 @@ def write_bootstrap_python(package: zipfile.ZipFile, pins: dict[str, str]) -> No
     )
 
 
-def build_online_exe() -> None:
+def build_online_exe(target: Path | None = None) -> None:
     """Build the single-file distribution without using a previous release as input."""
     lock = json.loads(ONLINE_LOCK.read_text(encoding="utf-8"))
     runtime = lock["runtime"]
@@ -431,7 +432,7 @@ def build_online_exe() -> None:
         write_bootstrap_python(package, lock["bootstrap"])
 
     installer = compile_online_bootstrap(stage, payload, version_source)
-    target = ROOT / "dist" / f"{PRODUCT_NAME}.exe"
+    target = target or ROOT / "dist" / f"{PRODUCT_NAME}.exe"
     target.parent.mkdir(parents=True, exist_ok=True)
     installer.replace(target)
     digest = digest_file(target)

@@ -26,6 +26,13 @@ internal static class EntryPoint
     private static void Main(string[] args)
     {
         string root = Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory).TrimEnd(Path.DirectorySeparatorChar);
+        if (args.Length == 2 && args[0] == "--game-overlay")
+        {
+            long target;
+            if (!Int64.TryParse(args[1], out target) || target == 0) { Environment.ExitCode = 2; return; }
+            GameOverlayWindow.Run(root, new IntPtr(target));
+            return;
+        }
         string verification = args.Length == 2 && args[0] == "--verify-ui" ? args[1] : null;
         // The unattended UI check does not run the game client.
         if (verification == null && !EnsureAdministrator(root)) return;
@@ -34,6 +41,7 @@ internal static class EntryPoint
         using (var sha = SHA256.Create())
             key = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(root.ToUpperInvariant())));
         bool acquired;
+        string installer = null;
         using (var single = new Mutex(true, @"Local\Lumine2-" + key, out acquired))
         {
             if (!acquired)
@@ -43,7 +51,30 @@ internal static class EntryPoint
             }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new LumineWindow(root, verification));
+            try
+            {
+                using (var window = new LumineWindow(root, verification))
+                {
+                    Application.Run(window);
+                    installer = window.UpdateInstaller;
+                }
+            }
+            finally { single.ReleaseMutex(); }
+        }
+        if (installer != null)
+        {
+            try
+            {
+                using (var update = Process.Start(new ProcessStartInfo(installer) {
+                    WorkingDirectory = root, UseShellExecute = true,
+                }))
+                    if (update == null) throw new IOException("无法启动更新安装程序。");
+            }
+            catch (Exception error)
+            {
+                MessageBox.Show("无法启动更新安装程序。\n" + error.Message, LauncherBrand.Name,
+                                MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
     }
 
@@ -98,6 +129,10 @@ internal sealed class LumineWindow : Form
                                                 Text = "正在启动" + LauncherBrand.Name + "…", Font = new Font("Microsoft YaHei UI", 13) };
     private Process panelProcess;
     private CancellationTokenSource installerDownload;
+    private CancellationTokenSource releaseCheck;
+    private ReleaseUpdate releaseUpdater;
+    private ReleaseUpdate.Available downloadedUpdate;
+    internal string UpdateInstaller { get; private set; }
     private bool cancelStartup;
     private bool identified, starting = true, closing, complete;
 
@@ -387,7 +422,7 @@ internal sealed class LumineWindow : Form
         return Uri.TryCreate(source, UriKind.Absolute, out uri) && uri.GetLeftPart(UriPartial.Authority) == origin;
     }
 
-    private void Receive(object sender, CoreWebView2WebMessageReceivedEventArgs args)
+    private async void Receive(object sender, CoreWebView2WebMessageReceivedEventArgs args)
     {
         if (!IsLocal(args.Source)) return;
         string message = args.TryGetWebMessageAsString();
@@ -396,6 +431,72 @@ internal sealed class LumineWindow : Form
             using (var picker = new FolderBrowserDialog { Description = "选择已下载的 Lumine2 模型目录", ShowNewFolderButton = false })
                 if (picker.ShowDialog(this) == DialogResult.OK) view.CoreWebView2.PostWebMessageAsString(picker.SelectedPath);
         }
+        else if (message == "update:check") await CheckReleaseUpdate();
+        else if (message == "update:install") InstallReleaseUpdate();
+    }
+
+    private async Task CheckReleaseUpdate()
+    {
+        if (releaseCheck != null || closing) return;
+        using (var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(5)))
+        {
+            releaseCheck = cancellation;
+            downloadedUpdate = null;
+            PublishUpdate("checking", "正在检查 GitHub Release…");
+            try
+            {
+                if (releaseUpdater == null) releaseUpdater = new ReleaseUpdate(root);
+                var candidate = await releaseUpdater.FindAsync(LauncherBrand.Version, cancellation.Token);
+                if (candidate == null)
+                {
+                    PublishUpdate("current", "当前已是最新可用版本。");
+                    return;
+                }
+                PublishUpdate("downloading", "正在下载更新…", candidate);
+                await releaseUpdater.DownloadAsync(candidate, done =>
+                    PublishUpdate("downloading", "正在下载更新…", candidate, done), cancellation.Token);
+                downloadedUpdate = candidate;
+                PublishUpdate("ready", "已下载并校验。安装后会重启程序。", candidate, candidate.Size);
+            }
+            catch (OperationCanceledException)
+            {
+                if (!closing) PublishUpdate("error", "检查或下载超时，请重试。");
+            }
+            catch (Exception error)
+            {
+                Report(error);
+                PublishUpdate("error", "更新失败。 " + error.Message);
+            }
+            finally { releaseCheck = null; }
+        }
+    }
+
+    private void InstallReleaseUpdate()
+    {
+        if (downloadedUpdate == null || releaseCheck != null || closing || UpdateInstaller != null) return;
+        try
+        {
+            UpdateInstaller = releaseUpdater.GetInstaller(downloadedUpdate);
+            PublishUpdate("installing", "正在关闭程序并安装更新…", downloadedUpdate);
+            Close();
+        }
+        catch (Exception error)
+        {
+            UpdateInstaller = null;
+            Report(error);
+            PublishUpdate("error", error.Message);
+        }
+    }
+
+    private void PublishUpdate(string phase, string detail, ReleaseUpdate.Available update = null, long done = 0)
+    {
+        if (IsDisposed || view.IsDisposed || view.CoreWebView2 == null) return;
+        view.CoreWebView2.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new {
+            channel = "release-update", phase, detail,
+            version = update == null ? null : update.Version.ToString(),
+            total = update == null ? 0 : update.Size,
+            done,
+        }));
     }
 
     [DllImport("dwmapi.dll")]
@@ -410,6 +511,18 @@ internal sealed class LumineWindow : Form
         }
         try
         {
+            const string primaryFillReady = @"(() => {
+                const buttons = Array.from(document.querySelectorAll('button.primary-action'))
+                    .filter(button => button.offsetWidth > 0);
+                return buttons.length > 0 && buttons.every(button => {
+                    const layer = button.querySelector(':scope > .liquid-fill');
+                    const svg = layer?.querySelector('svg');
+                    if (!svg) return false;
+                    const bounds = layer.getBoundingClientRect();
+                    const pigment = svg.getBoundingClientRect();
+                    return pigment.width >= bounds.width - 0.5 && pigment.height >= bounds.height - 0.5;
+                });
+            })()";
             const string creditReady = @"(() => {
                 const credit = document.querySelector('.workspace-credit');
                 const link = credit?.querySelector('a');
@@ -448,7 +561,44 @@ internal sealed class LumineWindow : Form
                         " && document.querySelector('.brand-version')?.textContent === " +
                         new JavaScriptSerializer().Serialize("v" + LauncherBrand.Version));
                     await WaitForWebCondition(creditReady);
+                    await WaitForWebCondition("document.activeElement === document.querySelector('.workspace')");
+                    string chrome = await view.CoreWebView2.ExecuteScriptAsync(@"(() => {
+                        const workspace = document.querySelector('.workspace');
+                        const tab = workspace.querySelector('.workspace-header [data-tab-id=setup]');
+                        tab.focus({ preventScroll: true });
+                        const tabFocused = document.activeElement === tab;
+                        const tabOutline = getComputedStyle(tab).outlineStyle;
+                        workspace.focus({ preventScroll: true });
+                        const badge = workspace.querySelector('.badge');
+                        return {
+                            tabFocused, tabOutline,
+                            badgeRadius: badge && getComputedStyle(badge).borderRadius,
+                            badgeDot: badge && getComputedStyle(badge, '::before').content,
+                        };
+                    })()");
+                    var appearance = new JavaScriptSerializer().Deserialize<System.Collections.Generic.Dictionary<string, object>>(chrome);
+                    if (!Object.Equals(appearance["tabFocused"], true) || !Object.Equals(appearance["tabOutline"], "none") ||
+                        !Object.Equals(appearance["badgeRadius"], "99px") || !Object.Equals(appearance["badgeDot"], "\"\""))
+                        throw new InvalidOperationException("顶部焦点或状态徽标样式异常：" + chrome);
+                    await WaitForWebCondition(primaryFillReady);
                     await CaptureView("");
+                    const string cta = "document.querySelector('main .primary-action:not(:disabled)')";
+                    await view.CoreWebView2.ExecuteScriptAsync(
+                        cta + ".dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }))");
+                    await WaitForWebCondition(cta + ".querySelector('feGaussianBlur').getAttribute('stdDeviation') === '3'");
+                    await CaptureView("-primary-hover");
+                    await view.CoreWebView2.ExecuteScriptAsync(
+                        cta + ".dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }))");
+                    await WaitForWebCondition(cta + ".querySelector('feGaussianBlur').getAttribute('stdDeviation') === '12'");
+                    await ClickWebButton("设置");
+                    await WaitForWebCondition(
+                        "document.querySelector('.sd-dialog-layer[data-visible=true] [role=dialog]')?.innerText.includes('软件更新') === true && " +
+                        "Array.from(document.querySelectorAll('.sd-dialog-layer[data-visible=true] button')).some(x => x.textContent.trim() === '检查更新' && !x.disabled)");
+                    await WaitForWebCondition(primaryFillReady);
+                    await Task.Delay(360);
+                    await CaptureView("-settings");
+                    await ClickWebButton("关闭", ".sd-dialog-layer[data-visible=true] button");
+                    await WaitForWebCondition("!document.querySelector('.sd-dialog-layer[data-visible=true]')");
                     if (onlineFirstRun)
                     {
                         await ClickWebButton("一键启动");
@@ -467,6 +617,7 @@ internal sealed class LumineWindow : Form
                     ClientSize = new Size(690, 750);
                     await Task.Delay(420);
                     await CaptureView("-setup-narrow");
+                    await VerifyRunModes();
                     await ClickWebButton("游戏控制");
                     await WaitForWebCondition("document.querySelector('[data-ui=select-trigger]') !== null");
                     await Task.Delay(420);
@@ -483,6 +634,7 @@ internal sealed class LumineWindow : Form
                     await WaitForWebCondition(creditReady);
                     await Task.Delay(360);
                     await CaptureView("-play-scroll");
+                    await GameOverlayWindow.VerifyAsync(root, verification);
                     File.WriteAllText(verification, text, Encoding.UTF8);
                     Close();
                     return;
@@ -499,6 +651,59 @@ internal sealed class LumineWindow : Form
         Report(error);
         Environment.ExitCode = 1;
         Close();
+    }
+
+    private async Task VerifyRunModes()
+    {
+        const string modes = ".run-mode .sd-tabs button";
+        const string tabs = ".workspace-header .sd-tabs button";
+        await WaitForWebCondition(
+            "document.querySelectorAll('.run-mode .sd-tabs button').length === 3 && " +
+            "document.querySelector('.run-mode .sd-tabs-pill[data-ready=true]') !== null && " +
+            "Number(getComputedStyle(document.querySelector('main > .motion-switch')).opacity) === 1");
+        await view.CoreWebView2.ExecuteScriptAsync(@"(() => {
+            const group = document.querySelector('.run-mode');
+            const panel = document.querySelector('main > .motion-switch');
+            const indicator = group.querySelector('.sd-tabs-pill');
+            const start = indicator.style.left;
+            let flashed = false;
+            const observer = new MutationObserver(() => {
+                if (group.disabled || Number(getComputedStyle(panel).opacity) < 0.95) flashed = true;
+            });
+            observer.observe(group, { attributes: true, attributeFilter: ['disabled'] });
+            observer.observe(panel, { attributes: true, attributeFilter: ['style'] });
+            window.modeSwitchStayedVisible = () => {
+                observer.disconnect();
+                return !flashed && indicator.style.left !== start;
+            };
+        })()");
+        await ClickWebButton("仅服务端", modes);
+        await WaitForWebCondition("document.querySelector('.run-mode [data-tab-id=server][data-tab-active=true]') !== null");
+        await WaitForWebCondition("window.modeSwitchStayedVisible()");
+        await ClickWebButton("模型服务", tabs);
+        await WaitForWebCondition(
+            "Array.from(document.querySelectorAll('.field')).some(x => x.innerText.includes('监听端口') && x.querySelector('.sd-field'))");
+        await Task.Delay(360);
+        await CaptureView("-server-mode");
+        await ClickWebButton("仅客户端", modes);
+        await WaitForWebCondition(
+            "document.querySelector('.run-mode [data-tab-id=client][data-tab-active=true]') !== null && " +
+            "document.querySelector('.sd-field[placeholder=\"192.168.1.20\"]') !== null && " +
+            "document.querySelector('.overlay-option .app-checkbox input') !== null");
+        await WaitForWebCondition(
+            "(() => { const box = document.querySelector('.overlay-option .app-checkbox input'); " +
+            "return box && !box.disabled && !box.checked; })()");
+        await view.CoreWebView2.ExecuteScriptAsync("document.querySelector('.overlay-option .app-checkbox input').click()");
+        await WaitForWebCondition("document.querySelector('.overlay-option .app-checkbox input')?.checked === true");
+        await view.CoreWebView2.ExecuteScriptAsync("document.querySelector('.overlay-option .app-checkbox input').click()");
+        await Task.Delay(360);
+        await CaptureView("-client-mode");
+        await ClickWebButton("环境与模型", tabs);
+        await WaitForWebCondition("document.querySelector('main h1')?.textContent === '准备客户端'");
+        await ClickWebButton("本机一体", modes);
+        await WaitForWebCondition(
+            "document.querySelector('.run-mode [data-tab-id=local][data-tab-active=true]') !== null && " +
+            "document.querySelector('main h1')?.textContent === '环境与模型'");
     }
 
     private async Task WaitForWebCondition(string expression)
@@ -538,6 +743,7 @@ internal sealed class LumineWindow : Form
             args.Cancel = true;
             return;
         }
+        if (releaseCheck != null) releaseCheck.Cancel();
         if (!identified)
         {
             if (panelProcess != null && !panelProcess.HasExited) panelProcess.Kill();
@@ -563,6 +769,11 @@ internal sealed class LumineWindow : Form
         {
             Report(error);
             if (panelProcess != null && panelProcess.HasExited) { complete = true; BeginInvoke(new Action(Close)); }
+            else if (UpdateInstaller != null)
+            {
+                UpdateInstaller = null;
+                PublishUpdate("ready", "后台服务仍在退出，请稍后再试。", downloadedUpdate, downloadedUpdate.Size);
+            }
             else if (verification == null) MessageBox.Show("后台服务仍在退出，请稍后重试。", LauncherBrand.Name);
         }
         finally { closing = false; }
@@ -572,6 +783,7 @@ internal sealed class LumineWindow : Form
     {
         view.Dispose();
         http.Dispose();
+        if (releaseUpdater != null) releaseUpdater.Dispose();
         if (panelProcess != null) panelProcess.Dispose();
         base.OnFormClosed(args);
     }

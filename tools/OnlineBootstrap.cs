@@ -204,7 +204,7 @@ internal static class OnlineBootstrap
     {
         using (var payload = Assembly.GetExecutingAssembly().GetManifestResourceStream(Payload))
         {
-            if (payload == null) throw new InvalidDataException("安装数据缺失，请重新下载 Lumine2 一键包。");
+            if (payload == null) throw new InvalidDataException("安装数据缺失，请重新下载 " + LauncherBrand.Name + "。");
             string digest;
             using (var sha = SHA256.Create()) digest = BitConverter.ToString(sha.ComputeHash(payload)).Replace("-", "");
             payload.Position = 0;
@@ -265,7 +265,7 @@ internal static class OnlineBootstrap
         }
         if (!files.ContainsKey(Desktop) || !files.ContainsKey("panel/web/assets/app.js") ||
             !files.ContainsKey("runtime/python/pythonw.exe"))
-            throw new InvalidDataException("安装数据不完整，请重新下载 Lumine2 一键包。");
+            throw new InvalidDataException("安装数据不完整，请重新下载 " + LauncherBrand.Name + "。");
         return files;
     }
 

@@ -37,6 +37,7 @@ class Setting:
     help_zh: str
     advanced: bool = False  # tuning / debugging switch rather than a user option
     choices: tuple[str, ...] | None = None  # allowed values of a str setting
+    empty_as_default: bool = False
 
     def __post_init__(self):
         if self.kind not in KINDS:
@@ -45,8 +46,8 @@ class Setting:
             raise ValueError(f"{self.name}: choices apply to str settings only")
 
 
-def _s(name, kind, default, group, help, help_zh, advanced=False, choices=None):
-    return Setting(name, kind, default, group, help, help_zh, advanced, choices)
+def _s(name, kind, default, group, help, help_zh, advanced=False, choices=None, *, empty_as_default=False):
+    return Setting(name, kind, default, group, help, help_zh, advanced, choices, empty_as_default)
 
 
 MODEL, CONTEXT, SAMPLING, MTP, ACTION, SERVER, HARDWARE, PARALLEL, DEBUG = (
@@ -192,6 +193,19 @@ SETTINGS: tuple[Setting, ...] = (
     _s("GDN_PREFILL_GVA", "bool", "1", HARDWARE,
        "Grouped-value GDN prefill preprocessing.",
        "在 GatedDeltaNet（GDN）预填充阶段启用按 value 分组的预处理。", advanced=True),
+    _s("SASH_CUDA_GRAPHS", "bool", "0", HARDWARE,
+       "Use CUDA graphs when all weights can remain at fixed GPU addresses.",
+       "所有权重都能保留在固定 GPU 地址时启用 CUDA Graph。", advanced=True),
+    _s("SASH_FREE_MARGIN_GB", "float", "1.5", HARDWARE,
+       "Keep this much VRAM free when managing GPU weight residency, in GiB.",
+       "动态调整权重驻留时预留的显存，单位为 GiB。", advanced=True, empty_as_default=True),
+    _s("SASH_GPU_BUDGET_GB", "float", None, HARDWARE,
+       "Fixed GPU memory budget in GiB for the offload path. Omit it to use a dynamic budget.",
+       "权重卸载模式下的固定显存预算，单位为 GiB。留空时使用动态预算。",
+       advanced=True, empty_as_default=True),
+    _s("SASH_RUNTIME_RESERVE_GB", "float", None, HARDWARE,
+       "Override the VRAM reserved for inference runtime allocations, in GiB.",
+       "覆盖推理运行时预留的显存，单位为 GiB。", advanced=True, empty_as_default=True),
     # ── tensor parallelism ───────────────────────────────────────────────────
     _s("TP_SIZE", "int", "1", PARALLEL, "1 or 2 GPUs.", "使用 1 张或 2 张 GPU。"),
     _s("TP2_ALLOW_ANY_PAIR", "bool", "0", PARALLEL,
@@ -234,6 +248,8 @@ def _raw(name: str, environ) -> str | None:
         raise KeyError(f"{name} is not a declared setting; add it to config.SETTINGS") from None
     source = os.environ if environ is None else environ
     value = source.get(name)
+    if setting.empty_as_default and value is not None and not value.strip():
+        return setting.default
     return setting.default if value is None else value
 
 
@@ -277,8 +293,10 @@ def get_int(name: str, default: int | None = None, environ=None) -> int:
         raise ValueError(f"{name}={raw!r} is not an integer") from None
 
 
-def get_float(name: str, environ=None) -> float:
+def get_float(name: str, environ=None, *, default: float | None = None) -> float:
     raw = _raw(name, environ)
+    if raw is None and default is not None:
+        return default
     try:
         value = float(raw)
     except (TypeError, ValueError):
@@ -350,8 +368,8 @@ _DOC_SECTIONS = (
      "Action-frame windows, retained thoughts and cache maintenance. Frame counts here are distinct from the token capacity set by MAX_LEN.",
      "控制动作帧窗口、保留的思考轮数和缓存整理。这里的帧数窗口与 MAX_LEN 的 token 容量是不同的限制。"),
     (SAMPLING, "sampling", "Sampling", "采样",
-     "Target-model temperature and top-p settings for thoughts and actions. Draft proposal temperatures are listed under [MTP](#mtp).",
-     "分别设置目标模型生成思考和动作时的温度与 top-p；草稿提议温度见 [MTP](#mtp) 章节。"),
+     "Target-model temperature and top-p settings for thoughts and actions. You can try adjusting them yourself for better results in a particular game. Draft proposal temperatures are listed under [MTP](#mtp).",
+     "分别设置目标模型生成思考和动作时的温度与 top-p，可以尝试自行调节以在具体游戏中获得更好的效果；草稿提议温度见 [MTP](#mtp) 章节。"),
     (MTP, "mtp", "Speculative Decoding (MTP)", "推测解码（MTP）",
      "Draft vocabularies, proposal temperatures, draft hops and MTP cache management.",
      "查询草稿词表、提议温度、草稿跳数和 MTP 缓存管理参数。"),

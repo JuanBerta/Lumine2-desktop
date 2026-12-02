@@ -1,9 +1,11 @@
-Lumine2原神一键包
-==========================
+Lumine 2 一键包
+=================
+
+用于 Windows 上的 AI 游戏控制，内置《原神》《赛博朋克 2077》和《漫威蜘蛛侠 2》的游戏提示模板。
 
 开始使用
 --------
-1. 将「Lumine2原神一键包.exe」放在可写入的本地目录后双击。程序会在同级创建 Lumine2 文件夹，并打开独立桌面窗口。下次双击同一个 EXE 即可继续使用。
+1. 将「Lumine 2 一键包.exe」放在可写入的本地目录后双击。程序会在同级创建 Lumine2 文件夹，并打开独立桌面窗口。下次双击同一个 EXE 即可继续使用。
    Windows 弹出用户帐户控制（UAC）时，点击「是」以管理员身份打开桌面窗口。
    更新时先退出旧窗口，再双击新版 EXE。新版可放在原安装旁边，也可放进原安装目录。识别到旧版后会更新原目录，并保留模型和设置。
    跨电脑使用：GPU 电脑选「仅服务端」并启动模型（默认监听 0.0.0.0:8000）。游戏电脑选「仅客户端」，安装客户端环境后填 GPU 电脑的局域网 IPv4 地址和端口。推理服务仅对信任的网络开放。
@@ -12,7 +14,7 @@ Lumine2原神一键包
 3. 点击「一键启动」。首次会从 PyTorch 和 PyPI 下载约 2.1 GB 的推理依赖。模型尚未就位时，接着从 Hugging Face 下载约 19.3 GB 的权重。
    推理依赖和模型文件支持并行下载。界面显示总量、速度和正在处理的文件，可暂停后继续。
 4. 在「游戏控制」等待模型服务就绪。打开游戏进入可操作场景，在面板选对游戏版本，输入指令并点「开始」。
-   如需在游戏画面左下角查看客户端输出，可在开始前勾选「在游戏画面上显示客户端日志」。上栏显示模型输出的推理文字，下栏显示完整客户端日志，包括动作。Lumine 的游戏窗口截图不会包含浮窗。
+   如需在游戏画面左下角查看客户端输出，可在开始前勾选「在游戏画面上显示客户端日志」。上栏显示模型输出的推理文字，下栏显示完整客户端日志，包括动作。Lumine 2 的游戏窗口截图不会包含浮窗。
    切出游戏时会暂停键鼠输入。切回游戏后，程序会根据新画面继续。结束任务可点击「停止」或按 Ctrl+F12。关闭桌面窗口会停止后台模型服务。
 
 系统要求
@@ -34,10 +36,10 @@ Lumine2原神一键包
 
 官方链接
 --------
-  Lumine2 上游  https://github.com/LumineResearch/Lumine2
+  Lumine 2 上游 https://github.com/LumineResearch/Lumine2
   模型仓库       https://huggingface.co/LumineResearch/Lumine2
   Nvidia 驱动    https://www.nvidia.com/Download/index.aspx
   PyTorch       https://pytorch.org/
   WebView2      https://developer.microsoft.com/microsoft-edge/webview2/
 
-Lumine2 代码许可证见 LICENSE。桌面界面使用 Pudding UI，源码和 GPL-3.0 许可见 panel\source。
+Lumine 2 代码许可证见 LICENSE。桌面界面使用 Pudding UI，源码和 GPL-3.0 许可见 panel\source。

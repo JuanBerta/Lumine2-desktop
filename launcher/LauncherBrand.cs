@@ -6,7 +6,7 @@ using System.Reflection;
 
 internal static class LauncherBrand
 {
-    public const string Name = "Lumine2原神一键包";
+    public const string Name = "Lumine 2 一键包";
     public static readonly System.Version Version =
         System.Version.Parse(typeof(LauncherBrand).Assembly.GetName().Version.ToString(3));
 }

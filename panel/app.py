@@ -19,11 +19,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from uuid import uuid4
 
-import psutil
-
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "launcher"))
 from common import VERSION, child_env, runtime_ready
+from common import running_images as _running_images
 from checks import configured_port
 from model_setup import ModelSetup
 from runtime_setup import client_environment
@@ -77,10 +76,6 @@ def _run_hidden(cmd, timeout):
     """Console tools (tasklist, nvidia-smi, netstat) must not flash a window: pythonw has no console."""
     return subprocess.run(cmd, capture_output=True, timeout=timeout,
                           creationflags=CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
-
-
-def _running_images():
-    return {(proc.info["name"] or "").casefold() for proc in psutil.process_iter(["name"])}
 
 
 def _model_port_busy(host, port):

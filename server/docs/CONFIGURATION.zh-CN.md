@@ -571,6 +571,30 @@ MODEL_PATH=/path/to/local/model MAX_LEN=131072 bash start.sh --port 8000
       <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;"><code style="white-space: normal; overflow-wrap: anywhere;">1</code></td>
       <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">在 GatedDeltaNet（GDN）预填充阶段启用按 value 分组的预处理。 <em>（高级）</em></td>
     </tr>
+    <tr>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;"><code style="white-space: normal; overflow-wrap: anywhere;">SASH_<wbr>CUDA_<wbr>GRAPHS</code></td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">bool</td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;"><code style="white-space: normal; overflow-wrap: anywhere;">0</code></td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">所有权重都能保留在固定 GPU 地址时启用 CUDA Graph。 <em>（高级）</em></td>
+    </tr>
+    <tr>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;"><code style="white-space: normal; overflow-wrap: anywhere;">SASH_<wbr>FREE_<wbr>MARGIN_<wbr>GB</code></td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">float</td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;"><code style="white-space: normal; overflow-wrap: anywhere;">1.5</code></td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">动态调整权重驻留时预留的显存，单位为 GiB。 <em>（高级）</em></td>
+    </tr>
+    <tr>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;"><code style="white-space: normal; overflow-wrap: anywhere;">SASH_<wbr>GPU_<wbr>BUDGET_<wbr>GB</code></td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">float</td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">—</td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">权重卸载模式下的固定显存预算，单位为 GiB。留空时使用动态预算。 <em>（高级）</em></td>
+    </tr>
+    <tr>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;"><code style="white-space: normal; overflow-wrap: anywhere;">SASH_<wbr>RUNTIME_<wbr>RESERVE_<wbr>GB</code></td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">float</td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">—</td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">覆盖推理运行时预留的显存，单位为 GiB。 <em>（高级）</em></td>
+    </tr>
   </tbody>
 </table>
 

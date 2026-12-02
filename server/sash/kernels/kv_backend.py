@@ -16,8 +16,6 @@ Standardized methods:
 """
 from __future__ import annotations
 
-import sys
-
 import torch
 from sash.kernels.arch_profile import ArchProfile
 
@@ -218,8 +216,10 @@ class PagedFP8Backend(KVCacheBackend):
         dtype: torch.dtype,
     ):
         super().__init__(arch, q_heads, kv_heads, head_dim, dtype)
-        # CuTeDSL prefill imports fcntl, which is unavailable on Windows.
-        self.uses_sm120_prefill = arch.is_sm120 and sys.platform != "win32"
+        if arch.is_sm120:
+            from sash.kernels import sm120_fmha
+
+            self.uses_sm120_prefill = sm120_fmha.is_available()
 
     def init_executor_state(self, ex, max_seq_len: int, device) -> None:
         from sash.kernels import paged_kv as _pkv
@@ -227,7 +227,6 @@ class PagedFP8Backend(KVCacheBackend):
         self.max_seq_len = max_seq_len
         if self.uses_sm120_prefill:
             from sash.kernels import sm120_fmha as _sm120_mod
-            _sm120_mod._check_cutlass_dsl_version()
             ex._sm120_paged_prefill = _sm120_mod.sm120_fmha_fp8_paged_prefill
             ex._pkv_split_bounds = _sm120_mod._paged_kv_split_bounds
             ex._pkv_gqa_pack = _sm120_mod._gqa_pack_size

@@ -35,5 +35,5 @@ set "TEMP=%LUMINE_DATA%\tmp"
 set "TMP=%LUMINE_DATA%\tmp"
 set "PYTHONUTF8=1"
 set "PYTHONUNBUFFERED=1"
-rem Listen on all IPv4 interfaces by default. Pass --host 127.0.0.1 for loopback only.
-"%LUMINE_PYTHON%" -m sash.server --host 0.0.0.0 --port 8000 --idle-reset-secs 3600 %*
+rem Use loopback unless the caller explicitly selects a LAN listen address.
+"%LUMINE_PYTHON%" -m sash.server --host 127.0.0.1 --port 8000 --idle-reset-secs 3600 %*

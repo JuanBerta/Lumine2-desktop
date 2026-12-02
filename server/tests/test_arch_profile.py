@@ -58,13 +58,17 @@ class ArchProfileTests(unittest.TestCase):
         self.assertFalse(prof.fused_fp8_decode)
         self.assertFalse(prof.vit_fp8_opt)
 
-        backend = make_kv_backend(prof, q_heads=16, kv_heads=4, head_dim=256, dtype=torch.bfloat16)
-        self.assertIsInstance(backend, PagedFP8Backend)
-        self.assertEqual(backend.kind, "paged_fp8")
-        self.assertEqual(backend.kv_dtype_name, "paged_fp8")
-        self.assertFalse(backend.is_sm90_contig_fp8)
-        self.assertTrue(backend.uses_sm120_prefill)
-        self.assertEqual(backend.nsplit, 32)
+        for available in (False, True):
+            with self.subTest(cutedsl=available), patch(
+                "sash.kernels.sm120_fmha.is_available", return_value=available
+            ):
+                backend = make_kv_backend(prof, q_heads=16, kv_heads=4, head_dim=256, dtype=torch.bfloat16)
+                self.assertIsInstance(backend, PagedFP8Backend)
+                self.assertEqual(backend.kind, "paged_fp8")
+                self.assertEqual(backend.kv_dtype_name, "paged_fp8")
+                self.assertFalse(backend.is_sm90_contig_fp8)
+                self.assertEqual(backend.uses_sm120_prefill, available)
+                self.assertEqual(backend.nsplit, 32)
 
     def test_generic_capability_defaults(self):
         for cap in ((8, 9), None):

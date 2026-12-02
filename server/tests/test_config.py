@@ -13,7 +13,7 @@ from sash import config
 
 # Variables owned by CUDA, PyTorch, CUTLASS or the OS rather than this project.
 EXTERNAL = {"CUDA_VISIBLE_DEVICES", "XDG_CACHE_HOME", "TORCH_EXTENSIONS_DIR",
-            "TORCH_CUDA_ARCH_LIST", "CUTE_DSL_ARCH"}
+            "TORCH_CUDA_ARCH_LIST", "CUTE_DSL_ARCH", "CC", "CUDA_PATH", "CUDA_HOME"}
 
 
 class ApplyDefaultsTests(unittest.TestCase):
@@ -79,6 +79,15 @@ class GetterTests(unittest.TestCase):
         self.assertEqual(config.get_float("ACTION_TOP_P", environ={"ACTION_TOP_P": "0.5"}), 0.5)
         with self.assertRaisesRegex(ValueError, "MAX_LEN"):
             config.get_int("MAX_LEN", environ={"MAX_LEN": "1e5"})
+
+    def test_blank_offload_values_keep_defaults(self):
+        env = {"SASH_FREE_MARGIN_GB": " ", "SASH_GPU_BUDGET_GB": "", "SASH_RUNTIME_RESERVE_GB": " "}
+        config.apply_defaults(env)
+        self.assertEqual(config.get_float("SASH_FREE_MARGIN_GB", environ=env), 1.5)
+        self.assertIsNone(config.get_str("SASH_GPU_BUDGET_GB", environ=env))
+        self.assertEqual(config.get_float("SASH_RUNTIME_RESERVE_GB", environ=env, default=1.3), 1.3)
+        env["SASH_GPU_BUDGET_GB"] = "6.5"
+        self.assertEqual(config.get_float("SASH_GPU_BUDGET_GB", environ=env), 6.5)
 
     def test_undeclared_names_are_rejected(self):
         with self.assertRaisesRegex(KeyError, "not a declared setting"):

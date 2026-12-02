@@ -18,9 +18,9 @@
 
 ```powershell
 python -B tools/build_package.py --online --exe
-Get-FileHash -Algorithm SHA256 -LiteralPath "dist/Lumine2原神一键包.exe"
+Get-FileHash -Algorithm SHA256 -LiteralPath "dist/Lumine 2 一键包.exe"
 ```
 
-版本来自 [launcher/version.txt](../launcher/version.txt)。脚本输出 `dist/Lumine2原神一键包.exe` 及校验值。Python 和桌面程序由 EXE 内置，推理依赖和模型通过各自的版本或校验清单在首次运行时准备。
+版本来自 [launcher/version.txt](../launcher/version.txt)。脚本输出 `dist/Lumine 2 一键包.exe` 及校验值。Python 和桌面程序由 EXE 内置，推理依赖和模型通过各自的版本或校验清单在首次运行时准备。
 
 发布时确认 EXE 的产品版本、内置面板和对应源码，并用现有安装检查覆盖升级。GitHub Release 附件可使用带平台和版本的文件名。

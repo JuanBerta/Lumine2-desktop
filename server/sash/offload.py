@@ -18,14 +18,13 @@ Settings (environment):
   SASH_GPU_BUDGET_GB      Fixed cap instead of dynamic use: this process never allocates
                          more, and nothing is promoted beyond what the cap admits.
   SASH_RUNTIME_RESERVE_GB Room kept free of weights beyond the KV and MTP caches, for
-                         GDN state, activations and Triton's autotune buffers (default 1.3).
+                         GDN state, activations and Triton's autotune buffers.
   SASH_CUDA_GRAPHS        1 restores the stock CUDA graphs; they need every weight at a
                          fixed GPU address, so streaming always runs eager.
 """
 from __future__ import annotations
 
 import ctypes
-import os
 import subprocess
 import threading
 import time
@@ -33,25 +32,17 @@ import time
 import torch
 import torch.nn.functional as F
 
+from sash import config
+
 GiB = 2 ** 30
 
-
-def _float_env(name: str, default: float) -> float:
-    raw = os.environ.get(name)
-    if raw is None or not raw.strip():
-        return default
-    try:
-        return float(raw)
-    except ValueError:
-        raise ValueError(f"{name}={raw!r} is not a number") from None
-
-
-GRAPHS = os.environ.get("SASH_CUDA_GRAPHS", "").strip().lower() in ("1", "true", "on", "yes")
+GRAPHS = config.get_bool("SASH_CUDA_GRAPHS")
 # Eager execution is the default of this port and mandatory while streaming: a replayed
 # CUDA graph needs every weight and the embedding table at a fixed GPU address.
 EAGER = not GRAPHS
-MARGIN = int(_float_env("SASH_FREE_MARGIN_GB", 1.5) * GiB)
-FIXED_BUDGET = os.environ.get("SASH_GPU_BUDGET_GB", "").strip()
+MARGIN = int(config.get_float("SASH_FREE_MARGIN_GB") * GiB)
+FIXED_BUDGET = (config.get_float("SASH_GPU_BUDGET_GB")
+                if config.get_str("SASH_GPU_BUDGET_GB") is not None else None)
 
 
 # ── real VRAM usage ────────────────────────────────────────────────────────────
@@ -312,7 +303,7 @@ class Plan:
 
     def __init__(self, *, embed, lm_head, mtp, vit, layers, slot, runtime):
         total = torch.cuda.get_device_properties(torch.cuda.current_device()).total_memory
-        reserve = int(_float_env("SASH_RUNTIME_RESERVE_GB", runtime / GiB) * GiB)
+        reserve = int(config.get_float("SASH_RUNTIME_RESERVE_GB", default=runtime / GiB) * GiB)
         self.offload = embed + lm_head + mtp + vit + sum(layers) + reserve > total - MARGIN
         self.embed_on_gpu = True
         self.vit_on_gpu = True
@@ -327,9 +318,9 @@ class Plan:
         global EAGER
         EAGER = True
         free, _ = vram_free()
-        if FIXED_BUDGET:
+        if FIXED_BUDGET is not None:
             # Fixed cap: this process stays within it, VRAM beyond it is left alone.
-            self.budget = int(min(float(FIXED_BUDGET) * GiB, total))
+            self.budget = int(min(FIXED_BUDGET * GiB, total))
             torch.cuda.set_per_process_memory_fraction(self.budget / total, torch.cuda.current_device())
             RESIDENCY.cap = self.budget
             room = self.budget - (lm_head + mtp + slot + reserve)
@@ -355,7 +346,8 @@ class Plan:
               f"{sum(self.layer_on_gpu)}/{len(layers)} trunk layers on GPU, "
               f"ViT {'on GPU' if self.vit_on_gpu else 'streamed'}, embedding in host memory; "
               f"streaming {self.streamed_bytes / GiB:.2f} GiB per trunk pass"
-              + (" (fixed cap)" if FIXED_BUDGET else f"; the rest is promoted while {self.margin / GiB:g} GiB stays free"),
+              + (" (fixed cap)" if FIXED_BUDGET is not None
+                 else f"; the rest is promoted while {self.margin / GiB:g} GiB stays free"),
               flush=True)
 
     @property
