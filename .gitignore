@@ -1,0 +1,47 @@
+# 本地环境、编辑器和缓存
+.env
+.env.*
+!.env.example
+.venv/
+venv/
+.install-cache/
+.cache/
+.codex/
+.claude/
+.idea/
+.vscode/
+node_modules/
+
+# 构建产物和 Python 缓存
+dist/
+build/
+out/
+release/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# 权重、下载和运行记录
+models/
+checkpoints/
+*.safetensors
+*.pt
+*.pth
+*.ckpt
+*.part
+downloads/
+wheels/
+logs/
+execution_data/
+*.log
+*.tmp
+*.pending
+
+# 系统文件
+.DS_Store
+Thumbs.db
