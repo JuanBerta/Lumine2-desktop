@@ -1,5 +1,7 @@
 using System;
+using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -14,6 +16,7 @@ internal sealed class GameOverlayWindow : Form
 {
     private const string Host = "lumine2-overlay.local";
     private const string Page = "https://" + Host + "/index.html?view=game-overlay";
+    private const string ReadyMessage = "Game log overlay ready.";
     private const int Layered = 0x80000, Transparent = 0x20, NoActivate = 0x8000000, ToolWindow = 0x80;
     private const uint ShowWithoutFocus = 0x10 | 0x40 | 0x200;
     private static readonly IntPtr TopmostWindow = new IntPtr(-1);
@@ -28,6 +31,9 @@ internal sealed class GameOverlayWindow : Form
 
     internal static void Run(string root, IntPtr target)
     {
+        var utf8 = new UTF8Encoding(false);
+        Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), utf8) { AutoFlush = true });
+        Console.SetError(new StreamWriter(Console.OpenStandardError(), utf8) { AutoFlush = true });
         SetThreadDpiAwarenessContext(new IntPtr(-4)); // per-monitor DPI aware v2
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
@@ -80,7 +86,9 @@ internal sealed class GameOverlayWindow : Form
         try
         {
             string data = Environment.GetEnvironmentVariable("LUMINE_DATA") ?? Path.Combine(root, "data");
-            var environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(data, "webview2-profile"));
+            // Only the in-process visual check can share the main panel's profile.
+            string profile = target == IntPtr.Zero ? "webview2-profile" : "webview2-overlay-profile";
+            var environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(data, profile));
             if (IsDisposed) return;
             await view.EnsureCoreWebView2Async(environment);
             if (IsDisposed) return;
@@ -96,8 +104,11 @@ internal sealed class GameOverlayWindow : Form
                 if (!result.IsSuccess) Fail("浮窗页面加载失败：" + result.WebErrorStatus);
             };
             core.WebMessageReceived += (_, message) => {
-                if (message.Source == Page && message.TryGetWebMessageAsString() == "overlay:ready")
+                if (!pageReady && message.Source == Page && message.TryGetWebMessageAsString() == "overlay:ready")
+                {
                     pageReady = true;
+                    if (target != IntPtr.Zero) Console.WriteLine(ReadyMessage);
+                }
             };
             core.Navigate(Page);
         }
@@ -165,8 +176,9 @@ internal sealed class GameOverlayWindow : Form
         Close();
     }
 
-    internal static async Task VerifyAsync(string root, string verification)
+    internal static async Task VerifyAsync(string root, string verification, IntPtr panel)
     {
+        await VerifyStandaloneAsync(root, panel);
         using (var overlay = new GameOverlayWindow(root, IntPtr.Zero))
         {
             overlay.Show();
@@ -198,6 +210,39 @@ internal sealed class GameOverlayWindow : Form
                 "window.innerWidth <= 400 && Array.from(document.querySelectorAll('.overlay-feed')).every(x => x.scrollWidth <= x.clientWidth)");
             await overlay.CaptureOverlayFrame(verification, "-overlay-long");
             overlay.Close();
+        }
+    }
+
+    private static async Task VerifyStandaloneAsync(string root, IntPtr panel)
+    {
+        var start = new ProcessStartInfo(Path.Combine(root, "Lumine2.exe"),
+            "--game-overlay " + panel.ToInt64().ToString(CultureInfo.InvariantCulture))
+        {
+            WorkingDirectory = root, UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
+        };
+        using (var process = Process.Start(start))
+        {
+            if (process == null) throw new InvalidOperationException("无法启动独立游戏浮窗。");
+            Task<string> ready = process.StandardOutput.ReadLineAsync();
+            Task<string> error = process.StandardError.ReadToEndAsync();
+            try
+            {
+                if (await Task.WhenAny(ready, Task.Delay(12000)) != ready || await ready != ReadyMessage)
+                    throw new InvalidOperationException("独立游戏浮窗未就绪。" + (process.HasExited ? await error : ""));
+                process.StandardInput.Close();
+                if (!await Task.Run(() => process.WaitForExit(5000)) || process.ExitCode != 0)
+                    throw new InvalidOperationException("关闭日志管道后，独立游戏浮窗未正常退出。");
+            }
+            finally
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill();
+                    process.WaitForExit(2000);
+                }
+            }
         }
     }
 

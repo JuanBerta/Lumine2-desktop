@@ -634,7 +634,7 @@ internal sealed class LumineWindow : Form
                     await WaitForWebCondition(creditReady);
                     await Task.Delay(360);
                     await CaptureView("-play-scroll");
-                    await GameOverlayWindow.VerifyAsync(root, verification);
+                    await GameOverlayWindow.VerifyAsync(root, verification, Handle);
                     File.WriteAllText(verification, text, Encoding.UTF8);
                     Close();
                     return;

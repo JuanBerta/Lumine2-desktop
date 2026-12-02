@@ -78,7 +78,9 @@ def _show_overlay(game, tail, stop):
         [str(desktop), "--game-overlay", str(game.game_hwnd)],
         cwd=root,
         stdin=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         encoding="utf-8",
+        errors="replace",
         creationflags=subprocess.CREATE_NO_WINDOW,
     )
     try:
@@ -99,8 +101,12 @@ def _show_overlay(game, tail, stop):
             process.stdin.close()
         except BrokenPipeError:
             pass
+        process.stdin = None
         try:
-            process.wait(timeout=2)
+            _, stderr = process.communicate(timeout=2)
         except subprocess.TimeoutExpired:
             process.terminate()
-            process.wait(timeout=1)
+            _, stderr = process.communicate(timeout=1)
+    if not stop.is_set():
+        detail = stderr.strip() or f"exit code {process.returncode}"
+        raise RuntimeError(detail)
