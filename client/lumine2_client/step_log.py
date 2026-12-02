@@ -94,7 +94,7 @@ class StepLogger:
                       f"status={row.get('action_status', row.get('inference_status', 'recorded'))}, "
                       f"{elapsed}model_input={row.get('has_input', False)}, "
                       f"Thought: {row.get('thought', '')}"
-                      f", Action: {row.get('action_string', row.get('action', []))}"
+                      f"\n#{row['step']} Action: {row.get('action_string', row.get('action', []))}"
                       f"{', Error: ' + str(row['error']) if 'error' in row else ''}", flush=True)
             except Exception:
                 return  # A closed console must not discard execution records.

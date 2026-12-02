@@ -160,8 +160,8 @@
     </tr>
     <tr>
       <td valign="top" style="overflow-wrap: anywhere;"><code>--monitor-index</code></td>
-      <td valign="top" style="overflow-wrap: anywhere;">截图的显示器编号，从 1 开始；只有一块屏幕时不用设置</td>
-      <td valign="top" style="overflow-wrap: anywhere;"><code>1</code></td>
+      <td valign="top" style="overflow-wrap: anywhere;">显式切换为整块显示器截图，编号从 1 开始</td>
+      <td valign="top" style="overflow-wrap: anywhere;">仅截取游戏窗口</td>
     </tr>
     <tr>
       <td valign="top" style="overflow-wrap: anywhere;"><code>--max-steps</code></td>
@@ -181,7 +181,9 @@
   </tbody>
 </table>
 
-截图截的是整块显示器，不是单个窗口；多块屏幕时用 `--monitor-index` 选游戏所在的那块（编号顺序由 Windows 决定，通常 1 是主显示器）。
+默认只截取游戏窗口。客户端按 `process_name` 定位窗口；未设置进程名时，请在倒计时结束前切到游戏，客户端会截取当时处于前台的窗口。窗口采集失败时不会自动改截整个显示器。确实需要截取整块显示器时，可显式传入 `--monitor-index N`（编号由 Windows 决定，通常 1 是主显示器）。
+
+在桌面面板勾选「在游戏画面上显示客户端日志」，或在命令行传入 `--log-overlay`，即可在游戏画面左下角查看浮窗。上栏只显示有文字的推理，下栏显示所有类型的客户端日志，包括动作。浮窗只在游戏位于前台时出现，鼠标可以点到下方的游戏，Lumine 的窗口截图不包含浮窗。`--log-overlay` 与 `--monitor-index` 不能同时使用。
 
 <a id="modes"></a>
 

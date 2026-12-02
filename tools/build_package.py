@@ -292,7 +292,7 @@ def digest_file(path: Path) -> str:
 
 
 def write_checksum(target: Path, digest: str) -> None:
-    target.with_suffix(".zip.sha256").write_text(f"{digest}  {target.name}\n", encoding="ascii")
+    target.with_suffix(target.suffix + ".sha256").write_text(f"{digest}  {target.name}\n", encoding="utf-8")
 
 
 def archive(out: Path) -> None:
@@ -397,7 +397,7 @@ def build_online_exe() -> None:
     info = {"package": ONLINE_PACKAGE_NAME, "display_name": PRODUCT_NAME, "version": version,
             "variant": "online", "model": MODEL_REPO,
             "model_bytes": model["bytes"], "model_revision": model["revision"],
-            "upstream": f"https://github.com/LumineResearch/Lumine2 (commit {git_commit()})"}
+            "source_commit": git_commit(), "upstream": "https://github.com/LumineResearch/Lumine2"}
 
     payload = stage / "payload.zip"
     log(f"packing the desktop program and {len(runtime['pypi_deps']) + len(runtime['torch_deps'])} runtime wheel pins")
@@ -434,8 +434,10 @@ def build_online_exe() -> None:
     target = ROOT / "dist" / f"{PRODUCT_NAME}.exe"
     target.parent.mkdir(parents=True, exist_ok=True)
     installer.replace(target)
+    digest = digest_file(target)
+    write_checksum(target, digest)
     log(f"executable v{version} ready: {target} ({target.stat().st_size / 10**6:.2f} MB)")
-    log(f"SHA-256: {digest_file(target)}")
+    log(f"SHA-256: {digest}")
 
 
 def compile_online_bootstrap(stage: Path, payload: Path, version_source: Path) -> Path:

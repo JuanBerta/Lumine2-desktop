@@ -160,8 +160,8 @@ Key names follow `FORMAT_MAPPING` in `lumine2_client/model/action_protocol.py` a
     </tr>
     <tr>
       <td valign="top" style="overflow-wrap: anywhere;"><code>--monitor-index</code></td>
-      <td valign="top" style="overflow-wrap: anywhere;">Display to capture, numbered from 1</td>
-      <td valign="top" style="overflow-wrap: anywhere;"><code>1</code></td>
+      <td valign="top" style="overflow-wrap: anywhere;">Explicitly capture an entire display by its 1-based index</td>
+      <td valign="top" style="overflow-wrap: anywhere;">Capture only the game window</td>
     </tr>
     <tr>
       <td valign="top" style="overflow-wrap: anywhere;"><code>--max-steps</code></td>
@@ -181,7 +181,9 @@ Key names follow `FORMAT_MAPPING` in `lumine2_client/model/action_protocol.py` a
   </tbody>
 </table>
 
-Capture covers an entire display, not a single window. With multiple displays, use `--monitor-index` to select the one containing the game. Windows determines the numbering; display 1 is usually the primary display.
+By default, the client captures only the game window. If `process_name` is not set, switch to the game before the countdown ends: the client captures the window that is in the foreground at that point. Capture failures never fall back to a full display. To explicitly capture a full display, pass `--monitor-index N` (Windows determines the numbering; display 1 is usually the primary display).
+
+Enable the client log overlay in the desktop panel or pass `--log-overlay` to show it in the bottom-left corner while the game is in the foreground. The upper pane shows reasoning when the model emits text. The lower pane shows all kinds of recent client logs, including actions. Mouse input passes through to the game, and Lumine's game window capture excludes the overlay. `--log-overlay` and `--monitor-index` are mutually exclusive.
 
 <a id="modes"></a>
 

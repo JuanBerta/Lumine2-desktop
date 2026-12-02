@@ -101,7 +101,7 @@ class ActionTimer:
 
 
 class GeneralGameEnv(gym.Env):
-    def __init__(self, obs_fps=5, action_fps=30, monitor_index=1,
+    def __init__(self, obs_fps=5, action_fps=30, monitor_index=None,
                  *, stop_event=None, process_name=None):
         super().__init__()
         if obs_fps <= 0 or action_fps < obs_fps:
@@ -128,11 +128,6 @@ class GeneralGameEnv(gym.Env):
         self.game_hwnd = None
         self.game_pid = None
         self.process_name = process_name
-        try:
-            self._init_capture()
-        except BaseException:
-            self.close()
-            raise
 
     def _check_stop(self):
         if self.stop_event.is_set():
@@ -152,7 +147,16 @@ class GeneralGameEnv(gym.Env):
 
     def _init_capture(self):
         from windows_capture import WindowsCapture, Frame, InternalCaptureControl
-        capture = WindowsCapture(cursor_capture=True, monitor_index=self.monitor_index)
+
+        if self.monitor_index is None:
+            if not self.game_hwnd:
+                raise RuntimeError("No game window selected for capture")
+            target = {"window_hwnd": self.game_hwnd}
+            description = "game window"
+        else:
+            target = {"monitor_index": self.monitor_index}
+            description = f"monitor {self.monitor_index}"
+        capture = WindowsCapture(cursor_capture=True, **target)
 
         @capture.event
         def on_frame_arrived(frame: Frame, capture_control: InternalCaptureControl):
@@ -165,7 +169,15 @@ class GeneralGameEnv(gym.Env):
         def on_closed():
             self.capture_closed.set()
 
-        self.capture_control = capture.start_free_threaded()
+        try:
+            self.capture_control = capture.start_free_threaded()
+        except Exception as exc:
+            raise RuntimeError(f"Could not start capture of {description}: {exc}") from exc
+
+    def _stop_capture(self):
+        if self.capture_control is not None:
+            self.capture_control.stop()
+            self.capture_control = None
 
     def _store_frame(self, frame):
         captured_monotonic, captured_at_unix = time.monotonic(), time.time()
@@ -247,13 +259,21 @@ class GeneralGameEnv(gym.Env):
         super().reset(seed=seed)
         self._check_stop()
         self._execute_no_op_action()
+        self._stop_capture()
+        self.capture_closed.clear()
+        self.capture_error = None
+        with self.frame_lock:
+            self.frame_buffer = None
         if self.process_name:
             self._attach_game()
             self.refocus_game_window()
-        import win32gui
-        import win32process
-        if not self.process_name:
+        else:
+            import win32gui
+            import win32process
+
             self.game_hwnd = win32gui.GetForegroundWindow()
+            if not self.game_hwnd:
+                raise RuntimeError("No foreground game window; switch to the game before capture starts")
             _, self.game_pid = win32process.GetWindowThreadProcessId(self.game_hwnd)
         if ctypes.windll.user32.GetKeyState(0x14) & 1:
             self.active_keys.add("capslock")
@@ -263,10 +283,7 @@ class GeneralGameEnv(gym.Env):
                 self._release_keys({"capslock"})
         self._set_key('shift', False)
         self._set_key('alt', False)
-        if self.process_name:
-            # Discard the terminal frame captured before focusing the game.
-            with self.frame_lock:
-                self.frame_buffer = None
+        self._init_capture()
         return self._get_obs()
 
 
@@ -444,6 +461,4 @@ class GeneralGameEnv(gym.Env):
                     self._action_timer.close()
                     self._action_timer = None
         finally:
-            if self.capture_control is not None:
-                self.capture_control.stop()
-                self.capture_control = None
+            self._stop_capture()

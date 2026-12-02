@@ -42,6 +42,15 @@ print('TRITON_OK')
 print('CUDA_OK', torch.cuda.get_device_name(0))
 """
 
+CLIENT_PACKAGES = {
+    "certifi", "charset-normalizer", "cloudpickle", "farama-notifications", "gymnasium",
+    "idna", "numpy", "opencv-python", "orjson", "pywin32", "requests", "typing-extensions",
+    "urllib3", "windows-capture",
+}
+CLIENT_DEPS = DATA / "client-python-deps"
+CLIENT_READY = CLIENT_DEPS / "runtime-ready.json"
+CLIENT_VERIFY_CODE = "import cv2, gymnasium, numpy, orjson, psutil, requests, win32api, win32gui, windows_capture"
+
 
 def _package_key(name):
     return re.sub(r"[-_.]+", "-", name).lower()
@@ -91,6 +100,36 @@ def _manifest() -> tuple[bytes, dict]:
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise OSError("联网运行环境清单缺失或损坏。请重新解压一键包。") from exc
     return raw, data
+
+
+def _client_wheels(manifest):
+    wheels = [file for file in manifest["wheels"] if file["pin"].split("==")[0] in CLIENT_PACKAGES]
+    if {file["pin"].split("==")[0] for file in wheels} != CLIENT_PACKAGES:
+        raise OSError("联网运行环境清单缺少客户端依赖。请重新解压一键包。")
+    return wheels
+
+
+def _client_digest(wheels):
+    return hashlib.sha256(json.dumps(wheels, sort_keys=True).encode()).hexdigest()
+
+
+def _client_installed(wheels):
+    try:
+        marker = json.loads(CLIENT_READY.read_text(encoding="utf-8"))
+        return (marker.get("manifest_sha256") == _client_digest(wheels)
+                and (CLIENT_DEPS / "windows_capture" / "__init__.py").is_file())
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def client_environment():
+    """Reuse the inference environment if present, otherwise use the client wheels."""
+    if runtime_ready():
+        return {}
+    _, manifest = _manifest()
+    if not _client_installed(_client_wheels(manifest)):
+        raise ValueError("客户端环境尚未就绪，请先安装客户端依赖。")
+    return {"LUMINE_RUNTIME_DEPS": str(CLIENT_DEPS)}
 
 
 class _RuntimeProgress:
@@ -145,7 +184,7 @@ def _last_log_line() -> str:
         return ""
 
 
-def status(*, preparing=False) -> dict:
+def status(*, preparing=False, client_only=False) -> dict:
     online = RUNTIME_MANIFEST.is_file()
     ready = runtime_ready()
     result = {"online": online, "state": "ready" if ready else "needed",
@@ -154,11 +193,17 @@ def status(*, preparing=False) -> dict:
         return result
     try:
         _, manifest = _manifest()
+        if client_only:
+            wheels = _client_wheels(manifest)
+            download_bytes = sum(file["size"] for file in wheels)
+            result.update(state="ready" if ready or _client_installed(wheels) else "needed",
+                          required_bytes=500_000_000, download_bytes=download_bytes)
+        else:
+            result.update(required_bytes=_byte_count(manifest, "required_bytes", DEFAULT_DISK_BYTES),
+                          download_bytes=_byte_count(manifest, "download_bytes", 0))
     except OSError as exc:
         result.update(detail=str(exc))
         return result
-    result.update(required_bytes=_byte_count(manifest, "required_bytes", DEFAULT_DISK_BYTES),
-                  download_bytes=_byte_count(manifest, "download_bytes", 0))
     if preparing:
         result["detail"] = _last_log_line()
         progress = _active_progress
@@ -186,9 +231,9 @@ def _run(args, env, stop, *, failure):
                 process.wait(timeout=5)
 
 
-def _version_check(pins):
+def _version_check(pins, target):
     installed = {_package_key(d.metadata["Name"]): d.version for d in
-                 importlib.metadata.distributions(path=[str(RUNTIME_DEPS)]) if d.metadata.get("Name")}
+                 importlib.metadata.distributions(path=[str(target)]) if d.metadata.get("Name")}
     for pin in pins:
         name, version = pin.split("==", 1)
         if installed.get(_package_key(name)) != version:
@@ -293,46 +338,55 @@ def _fetch_wheels(wheels, progress, stop):
             raise
 
 
-def prepare(stop) -> None:
-    """Only mark the runtime usable once the locked wheels and a CUDA operation pass."""
+def prepare(stop, *, client_only=False) -> None:
+    """Only mark the selected runtime usable after installing and checking its locked wheels."""
     global _active_progress
     if runtime_ready():
         return
     raw, manifest = _manifest()
-    required = _byte_count(manifest, "required_bytes", DEFAULT_DISK_BYTES)
+    if client_only:
+        wheels = _client_wheels(manifest)
+        if _client_installed(wheels):
+            return
+        required, target, marker = 500_000_000, CLIENT_DEPS, CLIENT_READY
+        verify_code, digest = CLIENT_VERIFY_CODE, _client_digest(wheels)
+    else:
+        wheels = manifest["wheels"]
+        required, target, marker = _byte_count(manifest, "required_bytes", DEFAULT_DISK_BYTES), RUNTIME_DEPS, RUNTIME_READY
+        verify_code, digest = VERIFY_CODE, hashlib.sha256(raw).hexdigest()
     DATA.mkdir(parents=True, exist_ok=True)
     if shutil.disk_usage(DATA).free < required:
         raise OSError(f"运行环境安装需要至少 {fmt_bytes(required)} 可用磁盘空间。")
-    RUNTIME_DEPS.mkdir(parents=True, exist_ok=True)
+    target.mkdir(parents=True, exist_ok=True)
     LOGS.mkdir(parents=True, exist_ok=True)
     WHEELS.mkdir(parents=True, exist_ok=True)
     env = {key: value for key, value in child_env().items() if not key.upper().lstrip("_").startswith("PIP_")}
     env["PIP_CONFIG_FILE"] = os.devnull
     install_args = ["-m", "pip", "--disable-pip-version-check", "install", "--no-input", "--no-index", "--no-deps",
                     "--only-binary", ":all:", "--no-compile", "--upgrade", "--progress-bar", "off",
-                    "--target", str(RUNTIME_DEPS)]
-    wheels = manifest["wheels"]
+                    "--target", str(target)]
     progress = _RuntimeProgress(wheels)
     _active_progress = progress
     try:
-        RUNTIME_LOG.write_text("正在下载推理依赖并检查已有缓存…\n", encoding="utf-8")
+        RUNTIME_LOG.write_text("正在下载运行依赖并检查已有缓存…\n", encoding="utf-8")
         _fetch_wheels(wheels, progress, stop)
         if stop.is_set():
             raise Stopped
         progress.set_stage("installing")
         with RUNTIME_LOG.open("a", encoding="utf-8") as log:
-            log.write("正在从已校验文件安装推理依赖…\n")
+            log.write("正在从已校验文件安装运行依赖…\n")
         _run([*install_args, *(str(WHEELS / file["path"]) for file in wheels)], env, stop,
-             failure="推理依赖安装失败。请检查磁盘空间或目录权限后重试。")
+             failure="运行依赖安装失败。请检查磁盘空间或目录权限后重试。")
         progress.set_stage("verifying")
         with RUNTIME_LOG.open("a", encoding="utf-8") as log:
-            log.write("正在验证依赖和显卡运行环境…\n")
-        _version_check(file["pin"] for file in wheels)
-        verify_env = dict(env, LUMINE_RUNTIME_DEPS=str(RUNTIME_DEPS), TRITON_CACHE_DIR=str(DATA / "triton"))
-        _run(["-c", VERIFY_CODE], verify_env, stop,
-             failure="运行环境验证失败。请检查 NVIDIA 显卡驱动与 VC++ 运行库，然后重试。")
-        pending = RUNTIME_READY.with_suffix(".json.pending")
-        pending.write_text(json.dumps({"manifest_sha256": hashlib.sha256(raw).hexdigest()}), encoding="utf-8")
-        pending.replace(RUNTIME_READY)
+            log.write("正在验证运行环境…\n")
+        _version_check((file["pin"] for file in wheels), target)
+        verify_env = dict(env, LUMINE_RUNTIME_DEPS=str(target), TRITON_CACHE_DIR=str(DATA / "triton"))
+        failure = ("客户端环境验证失败。请检查 VC++ 运行库，然后重试。" if client_only else
+                   "运行环境验证失败。请检查 NVIDIA 显卡驱动与 VC++ 运行库，然后重试。")
+        _run(["-c", verify_code], verify_env, stop, failure=failure)
+        pending = marker.with_suffix(".json.pending")
+        pending.write_text(json.dumps({"manifest_sha256": digest}), encoding="utf-8")
+        pending.replace(marker)
     finally:
         _active_progress = None

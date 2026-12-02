@@ -3,6 +3,7 @@ client from one page. Standard library only; run with the server's Python (pytho
 keeps the console hidden). http://127.0.0.1:8765
 """
 import ctypes
+import ipaddress
 import json
 import mimetypes
 import os
@@ -12,8 +13,8 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.error
 import urllib.request
+from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from uuid import uuid4
@@ -25,6 +26,7 @@ sys.path.insert(0, str(ROOT / "launcher"))
 from common import VERSION, child_env, runtime_ready
 from checks import configured_port
 from model_setup import ModelSetup
+from runtime_setup import client_environment
 # Two layouts share this code: the development checkout (venvs and .install-cache beside
 # the sources) and the one-click package (LUMINE_HOME: runtime\python, data\, models\).
 HOME = Path(os.environ.get("LUMINE_HOME") or ROOT)
@@ -41,10 +43,13 @@ CLIENT_OUT = RUNTIME / "client.out.log"
 PANEL_HOST = "127.0.0.1"
 PANEL_PORT = configured_port("LUMINE_PANEL_PORT", 8765)
 SERVER_PORT = configured_port("LUMINE_SERVER_PORT", 8000)
-SERVER_URL = f"http://{PANEL_HOST}:{SERVER_PORT}"
 CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW = 0x00000200, 0x08000000
 DEFAULT_GAME = "genshin_impact_cn"
-DEFAULT_SETTINGS = {"margin_gb": 1.5, "max_len": 32768, "start_delay": 5, "autostart_server": True}
+MODES = {"local", "server", "client"}
+DEFAULT_SETTINGS = {"margin_gb": 1.5, "max_len": 32768, "start_delay": 5, "autostart_server": True,
+                    "mode": "local", "server_port": SERVER_PORT, "remote_host": "", "remote_port": 8000,
+                    "log_overlay": False}
+DIRECT_HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 PANEL_PROTOCOL = "lumine2-windows-panel/1"
 PANEL_AUTHORITY = f"{PANEL_HOST}:{PANEL_PORT}"
 PANEL_ORIGIN = f"http://{PANEL_AUTHORITY}"
@@ -78,12 +83,14 @@ def _running_images():
     return {(proc.info["name"] or "").casefold() for proc in psutil.process_iter(["name"])}
 
 
-def _model_port_busy():
+def _model_port_busy(host, port):
     try:
-        with socket.create_connection((PANEL_HOST, SERVER_PORT), timeout=0.2):
-            return True
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            listener.bind((host, port))
+            return False
     except OSError:
-        return False
+        return True
 
 
 def _kill_pid_tree(pid: int) -> None:
@@ -104,6 +111,31 @@ def _bounded_value(value, name, minimum, maximum):
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not minimum <= value <= maximum:
         raise ValueError(f"{name}应为 {minimum:g} 到 {maximum:g} 之间的数字")
     return value
+
+
+def _port(value):
+    if type(value) is not int or not 1 <= value <= 65535:
+        raise ValueError("端口应为 1 到 65535 之间的整数")
+    return value
+
+
+def _remote_endpoint(host, port):
+    try:
+        address = ipaddress.IPv4Address(host.strip()) if isinstance(host, str) else None
+    except ValueError:
+        address = None
+    if address is None or address.is_unspecified or address.is_multicast or int(address) == 0xffffffff:
+        raise ValueError("请输入服务端的 IPv4 地址，例如 192.168.1.20")
+    return str(address), _port(port)
+
+
+def _model_health(base_url):
+    try:
+        with DIRECT_HTTP.open(base_url + "/health", timeout=3) as response:
+            data = json.loads(response.read(256 * 1024))
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError, HTTPException):
+        return None
 
 
 class Panel:
@@ -128,6 +160,14 @@ class Panel:
                 self.settings.update(json.loads(SETTINGS.read_text(encoding="utf-8")))
             except (OSError, ValueError, TypeError):
                 pass
+        if not isinstance(self.settings["mode"], str) or self.settings["mode"] not in MODES:
+            self.settings["mode"] = DEFAULT_SETTINGS["mode"]
+        if type(self.settings["log_overlay"]) is not bool:
+            self.settings["log_overlay"] = DEFAULT_SETTINGS["log_overlay"]
+        try:
+            _port(self.settings["server_port"])
+        except ValueError:
+            self.settings["server_port"] = SERVER_PORT
 
     def save_settings(self, **changes):
         with self.lock:
@@ -137,16 +177,32 @@ class Panel:
             pending.replace(SETTINGS)
             self.settings = settings
 
-    # ── model server ──────────────────────────────────────────────────────────
-    def health(self):
-        try:
-            with urllib.request.urlopen(SERVER_URL + "/health", timeout=3) as response:
-                return json.loads(response.read().decode("utf-8"))
-        except (urllib.error.URLError, OSError, ValueError):
-            return None
-
-    def start_server(self, margin_gb=None, max_len=None, *, restart=False):
+    def set_mode(self, mode):
+        if not isinstance(mode, str) or mode not in MODES:
+            raise ValueError("请选择有效的运行模式")
         with self.lock:
+            if mode == self.settings["mode"]:
+                return
+            if any(proc is not None and proc.poll() is None for proc in (self.server_proc, self.client_proc)):
+                raise ValueError("请先停止正在运行的服务端或客户端，再切换模式")
+            self.save_settings(mode=mode)
+            self.server_proc = self.client_proc = None
+            self.server_error = None
+            self._release_stop_event()
+
+    @staticmethod
+    def local_url(port):
+        return f"http://{PANEL_HOST}:{port}"
+
+    def start_server(self, margin_gb=None, max_len=None, *, port=None, restart=False):
+        with self.lock:
+            mode = self.settings["mode"]
+            if mode == "client":
+                raise ValueError("仅客户端模式不启动本地模型服务")
+            listen_host = "0.0.0.0" if mode == "server" else PANEL_HOST
+            port = _port(self.settings["server_port"] if port is None else port)
+            if port == PANEL_PORT:
+                raise ValueError(f"端口 {port} 已由本机控制面板使用")
             if not runtime_ready():
                 raise ValueError("运行环境尚未就绪。请先在「环境与模型」中准备运行环境。")
             margin = self.settings["margin_gb"] if margin_gb is None else margin_gb
@@ -159,8 +215,8 @@ class Panel:
                     raise ValueError("模型服务已在运行")
                 self.stop_server()
             try:
-                if _model_port_busy():
-                    raise ValueError(f"端口 {SERVER_PORT} 已被其他进程占用。关闭占用程序后重试。")
+                if _model_port_busy(listen_host, port):
+                    raise ValueError(f"无法使用端口 {port}。请检查是否被占用，或换一个端口。")
                 configured_model = os.environ.get("MODEL_PATH")
                 if not configured_model and RUNTIME_PY.exists():
                     try:
@@ -183,10 +239,10 @@ class Panel:
                     "TRITON_CACHE_DIR": str(triton_cache), "TORCH_EXTENSIONS_DIR": str(DATA / "torch-extensions"),
                     "HF_HOME": str(DATA / "huggingface"), "TEMP": str(scratch), "TMP": str(scratch),
                 })
-                self.save_settings(margin_gb=margin, max_len=int(context))
+                self.save_settings(margin_gb=margin, max_len=int(context), server_port=port)
                 with SERVER_OUT.open("wb") as log:
                     self.server_proc = subprocess.Popen(
-                        [str(SERVER_PY), "-m", "sash.server", "--host", PANEL_HOST, "--port", str(SERVER_PORT),
+                        [str(SERVER_PY), "-m", "sash.server", "--host", listen_host, "--port", str(port),
                          "--idle-reset-secs", "3600", "--no-access-log", "--log-file", str(RUNTIME / "server.jsonl")],
                         cwd=SERVER_DIR, env=env, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                         creationflags=CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW)
@@ -214,23 +270,61 @@ class Panel:
             self.server_error = None
 
     # ── game client ───────────────────────────────────────────────────────────
-    def start_client(self, game=None, instruction=None, start_delay=None):
+    def check_remote(self, host, port):
         with self.lock:
+            if self.settings["mode"] != "client":
+                raise ValueError("请先切换到仅客户端模式")
+            host, port = _remote_endpoint(host, port)
+            base_url = f"http://{host}:{port}"
+            health = _model_health(base_url)
+            if health is None:
+                raise ValueError(f"无法连接 {host}:{port}，请检查服务端状态、地址和防火墙")
+            required = {"force_thinking_steps", "action_window_frames", "max_len"}
+            if health.get("reasoning") is True:
+                required.add("reasoning_history_rounds")
+            if type(health.get("reasoning")) is not bool or not required.issubset(health):
+                raise ValueError(f"{host}:{port} 未返回兼容的 Lumine2 服务状态")
+            return base_url, host, port
+
+    def start_client(self, game=None, instruction=None, start_delay=None, *, host=None, port=None, log_overlay=None):
+        with self.lock:
+            mode = self.settings["mode"]
+            if mode == "server":
+                raise ValueError("仅服务端模式不启动游戏客户端")
+            if self.client_proc is not None and self.client_proc.poll() is None:
+                raise ValueError("客户端已在运行")
             option = next((g for g in _game_options() if g["id"] == (game or DEFAULT_GAME)), None)
             if option is None or not option["process"]:
                 raise ValueError("请选择已有可执行文件配置的游戏")
-            if self.server_proc is None or self.server_proc.poll() is not None or self.health() is None:
-                raise ValueError("模型服务尚未就绪")
             if option["process"].casefold() not in _running_images():
                 raise ValueError(f"未检测到 {option['process']}，请先启动所选游戏")
-            if self.client_proc is not None and self.client_proc.poll() is None:
-                raise ValueError("客户端已在运行")
             delay = _bounded_value(self.settings["start_delay"] if start_delay is None else start_delay,
                                    "启动倒计时", 0, 60)
+            log_overlay = self.settings["log_overlay"] if log_overlay is None else log_overlay
+            if type(log_overlay) is not bool:
+                raise ValueError("游戏内日志浮窗设置应为布尔值")
             if not isinstance(instruction, (str, type(None))) or len(instruction or "") > 8000:
                 raise ValueError("任务指令最多 8000 字符")
             instruction = (instruction or "").strip() or option["instruction"]
-            self.save_settings(start_delay=delay, last_instruction=instruction, last_game=option["id"])
+            if not CLIENT_PY.is_file():
+                raise ValueError("找不到客户端 Python，请先准备客户端运行环境")
+            changes = {}
+            extra_env = {}
+            if mode == "client":
+                extra_env = client_environment()
+                base_url, host, port = self.check_remote(
+                    self.settings["remote_host"] if host is None else host,
+                    self.settings["remote_port"] if port is None else port)
+                changes = {"remote_host": host, "remote_port": port}
+            else:
+                host = PANEL_HOST
+                base_url = self.local_url(self.settings["server_port"])
+                if self.server_proc is None or self.server_proc.poll() is not None or _model_health(base_url) is None:
+                    raise ValueError("模型服务尚未就绪")
+            proxy_bypass = os.environ.get("no_proxy") or os.environ.get("NO_PROXY")
+            extra_env["NO_PROXY"] = extra_env["no_proxy"] = ",".join(filter(None, (proxy_bypass, host)))
+            self.save_settings(start_delay=delay, last_instruction=instruction, last_game=option["id"],
+                               log_overlay=log_overlay, **changes)
             self._release_stop_event()
             run_id = uuid4().hex[:10]
             event_name = f"Local\\Lumine2PanelStop-{run_id}"
@@ -240,13 +334,17 @@ class Panel:
             run_log = DATA / "execution_data" / f"panel_{time.strftime('%Y%m%d_%H%M%S')}_{run_id}.jsonl"
             scratch = DATA / "tmp"
             env = child_env({"LUMINE_STOP_EVENT": event_name, "TEMP": str(scratch), "TMP": str(scratch),
-                             "PYTHONPATH": str(CLIENT_DIR), "MODEL_API_URL": SERVER_URL + "/v1/chat/completions"})
+                             "PYTHONPATH": str(CLIENT_DIR), "MODEL_API_URL": base_url + "/v1/chat/completions",
+                             **extra_env})
+            args = [str(CLIENT_PY), "run.py", "--game", option["id"], "--process-name", option["process"],
+                    "--instruction", instruction, "--start-delay", str(delay), "--max-steps", "0",
+                    "--execution-data-path", str(run_log)]
+            if log_overlay:
+                args.append("--log-overlay")
             try:
                 with CLIENT_OUT.open("wb") as log:
                     self.client_proc = subprocess.Popen(
-                        [str(CLIENT_PY), "run.py", "--game", option["id"], "--process-name", option["process"],
-                         "--instruction", instruction, "--start-delay", str(delay), "--max-steps", "0",
-                         "--execution-data-path", str(run_log)],
+                        args,
                         cwd=CLIENT_DIR, env=env, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                         creationflags=CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW)
             except OSError:
@@ -285,7 +383,8 @@ class Panel:
             client_delay = self.client_delay
             if client_exit is not None:
                 self._release_stop_event()
-        health = self.health() if server_proc is not None and server_exit is None else None
+        health = (_model_health(self.local_url(settings["server_port"]))
+                  if server_proc is not None and server_exit is None else None)
         if server_error:
             state, detail = "error", server_error
         elif health is not None:
@@ -310,16 +409,17 @@ class Panel:
             client_state = "error"
         else:
             client_state = "idle"
-        mem = _gpu_memory()
+        mem = _gpu_memory() if settings["mode"] != "client" else None
         games = _game_options()
-        images = _running_images()
+        images = _running_images() if settings["mode"] != "server" else set()
         for option in games:
             option["running"] = bool(option["process"] and option["process"].casefold() in images)
         return {
             "version": VERSION,
             "server": {"state": state, "detail": detail,
                        "pid": server_proc.pid if server_proc is not None and server_exit is None else None,
-                       "started": server_started, "health": health, "log": _tail(SERVER_OUT)},
+                       "started": server_started, "health": health, "log": _tail(SERVER_OUT),
+                       "listen_host": "0.0.0.0" if settings["mode"] == "server" else PANEL_HOST},
             "client": {"state": client_state, "pid": client_proc.pid if client_proc is not None else None,
                        "started": client_started, "countdown_until": client_started + client_delay,
                        "game": game, "log": client_log,
@@ -374,7 +474,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/state":
             return self._send(200, PANEL.snapshot())
         if self.path == "/api/setup":
-            return self._send(200, SETUP.snapshot())
+            return self._send(200, SETUP.snapshot(client_only=PANEL.settings["mode"] == "client"))
         self._send(404, {"error": "not found"})
 
     def do_POST(self):
@@ -385,13 +485,29 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, {"ok": False, "error": "请从本机控制面板执行此操作"})
         try:
             body = self._body()
-            if self.path in ("/api/server/start", "/api/server/restart"):
+            if self.path == "/api/mode":
+                with SETUP.lock:
+                    previous = PANEL.settings["mode"]
+                    mode = body.get("mode")
+                    if previous != mode and SETUP.state["phase"] in SETUP.CANCELLABLE:
+                        raise ValueError("请先等待或暂停当前安装操作，再切换模式")
+                    PANEL.set_mode(mode)
+                    needs_check = (previous == "client" and mode != "client"
+                                   and SETUP.state["phase"] not in SETUP.ACTIVE)
+                if needs_check:
+                    SETUP.start("checking")
+            elif self.path in ("/api/server/start", "/api/server/restart"):
                 PANEL.start_server(body.get("margin_gb"), body.get("max_len"),
-                                   restart=self.path.endswith("/restart"))
+                                   port=body.get("port"), restart=self.path.endswith("/restart"))
             elif self.path == "/api/server/stop":
                 PANEL.stop_server()
             elif self.path == "/api/client/start":
-                PANEL.start_client(body.get("game"), body.get("instruction"), body.get("start_delay"))
+                PANEL.start_client(body.get("game"), body.get("instruction"), body.get("start_delay"),
+                                   host=body.get("host"), port=body.get("port"), log_overlay=body.get("log_overlay"))
+            elif self.path == "/api/client/check":
+                with PANEL.lock:
+                    _, host, port = PANEL.check_remote(body.get("host"), body.get("port"))
+                    PANEL.save_settings(remote_host=host, remote_port=port)
             elif self.path == "/api/client/stop":
                 PANEL.stop_client()
             elif self.path == "/api/panel/shutdown":
@@ -405,7 +521,7 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/api/setup/download":
                 SETUP.start("downloading")
             elif self.path == "/api/setup/runtime":
-                SETUP.start("preparing_runtime")
+                SETUP.start("preparing_runtime", client_only=PANEL.settings["mode"] == "client")
             elif self.path == "/api/setup/pause":
                 SETUP.pause()
             elif self.path == "/api/setup/verify":
@@ -447,8 +563,10 @@ def main():
         try:
             with LocalPanelServer((PANEL_HOST, PANEL_PORT), Handler) as httpd:
                 print(f"[panel] serving {PANEL_ORIGIN}", flush=True)
-                SETUP.start("checking")
-                if PANEL.settings.get("autostart_server", True) and "--manual-start" not in sys.argv:
+                if PANEL.settings["mode"] != "client":
+                    SETUP.start("checking")
+                if (PANEL.settings["mode"] != "client" and PANEL.settings.get("autostart_server", True)
+                        and "--manual-start" not in sys.argv):
                     _autostart()
                 try:
                     httpd.serve_forever()

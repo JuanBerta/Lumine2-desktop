@@ -72,7 +72,7 @@ def _execute_batch(game, action, timing, release_keys, next_response=None):
         ) * 1000 - timing["action_target_duration_ms"])
 
 
-def run_loop(game, model_client, args, fout, *, system_prompt):
+def run_loop(game, model_client, args, fout, *, system_prompt, overlay_log=None):
     from lumine2_client.env.game_env import GameFocusLost
     from lumine2_client.model.action_protocol import parse_output
     from lumine2_client.model.inference import infer_action, error_details, process_frame, cancelled_record
@@ -154,6 +154,8 @@ def run_loop(game, model_client, args, fout, *, system_prompt):
             has_input=any(any(delta) or keys for delta, keys in action),
         )
         records.append(record)
+        if overlay_log is not None:
+            overlay_log.add_thought(record["observation_index"] + 1, thought)
         return thought, action, record
 
     try:

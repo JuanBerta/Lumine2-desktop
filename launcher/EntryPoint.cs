@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
@@ -8,6 +9,7 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -18,10 +20,16 @@ using Microsoft.Web.WebView2.WinForms;
 
 internal static class EntryPoint
 {
+    private const int ErrorCancelled = 1223;
+
     [STAThread]
     private static void Main(string[] args)
     {
         string root = Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory).TrimEnd(Path.DirectorySeparatorChar);
+        string verification = args.Length == 2 && args[0] == "--verify-ui" ? args[1] : null;
+        // The unattended UI check does not run the game client.
+        if (verification == null && !EnsureAdministrator(root)) return;
+
         string key;
         using (var sha = SHA256.Create())
             key = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(root.ToUpperInvariant())));
@@ -35,8 +43,40 @@ internal static class EntryPoint
             }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new LumineWindow(root, args.Length == 2 && args[0] == "--verify-ui" ? args[1] : null));
+            Application.Run(new LumineWindow(root, verification));
         }
+    }
+
+    private static bool EnsureAdministrator(string root)
+    {
+        using (var identity = WindowsIdentity.GetCurrent())
+        {
+            if (new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
+                return true;
+        }
+
+        try
+        {
+            var start = new ProcessStartInfo(Application.ExecutablePath)
+            {
+                Verb = "runas",
+                UseShellExecute = true,
+                WorkingDirectory = root,
+            };
+            using (var elevated = Process.Start(start))
+            {
+                if (elevated == null)
+                    MessageBox.Show("未能以管理员身份启动 Lumine2。", LauncherBrand.Name,
+                                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+        catch (Win32Exception error)
+        {
+            if (error.NativeErrorCode != ErrorCancelled)
+                MessageBox.Show("无法以管理员身份启动 Lumine2。\n" + error.Message, LauncherBrand.Name,
+                                MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        return false;
     }
 }
 

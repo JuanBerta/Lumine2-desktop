@@ -36,13 +36,14 @@ class ModelSetup:
         with self.lock:
             self.state.update(changes)
 
-    def snapshot(self):
+    def snapshot(self, *, client_only=False):
         with self.lock:
             return dict(self.state, official=checks.LINKS["hf_model"][1], bytes=self.manifest.get("bytes", 0),
                         model_path=str(model_dir()),
-                        runtime=runtime_setup.status(preparing=self.state["phase"] == "preparing_runtime"))
+                        runtime=runtime_setup.status(preparing=self.state["phase"] == "preparing_runtime",
+                                                     client_only=client_only))
 
-    def start(self, action, path=None):
+    def start(self, action, path=None, *, client_only=False):
         with self.lock:
             if self.closing:
                 raise ValueError("控制面板正在退出")
@@ -50,7 +51,7 @@ class ModelSetup:
                 raise ValueError("请等待当前操作完成")
             self.stop.clear()
             self.state.update(phase=action, error="", note="", progress=None)
-            self.worker = threading.Thread(target=self._work, args=(action, path), daemon=True)
+            self.worker = threading.Thread(target=self._work, args=(action, path, client_only), daemon=True)
             self.worker.start()
 
     def pause(self):
@@ -92,14 +93,17 @@ class ModelSetup:
                 return
         self.update(**changes)
 
-    def _work(self, action, path):
+    def _work(self, action, path, client_only):
         try:
             if action == "downloading":
                 self._download()
             elif action in {"verifying", "importing"}:
                 self._verify(Path(path).resolve() if path else model_dir(), action == "importing")
             elif action == "preparing_runtime":
-                self._prepare_runtime()
+                self._prepare_runtime(client_only=client_only)
+                if client_only:
+                    self.update(phase="idle", progress=None, note="客户端环境已就绪。")
+                    return
             elif action != "checking":
                 raise ValueError("无法识别的操作")
             with self.lock:
@@ -117,13 +121,13 @@ class ModelSetup:
             write_log(f"{action}: {type(error).__name__}: {error}")
             self._finish_interrupted(action, phase="error", error=str(error), progress=None)
 
-    def _prepare_runtime(self):
+    def _prepare_runtime(self, *, client_only=False):
         with self.lock:
             blocking = next((check for check in self.state["checks"]
                              if check["key"] in {"os", "gpu"} and check["level"] == checks.FAIL), None)
-        if blocking:
+        if blocking and not client_only:
             raise OSError(f"{blocking['title']}。{blocking['fix']}")
-        runtime_setup.prepare(self.stop)
+        runtime_setup.prepare(self.stop, client_only=client_only)
         self.update(phase="checking", note="运行环境已就绪。")
 
     def _files(self):

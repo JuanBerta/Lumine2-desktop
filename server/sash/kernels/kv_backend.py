@@ -16,6 +16,8 @@ Standardized methods:
 """
 from __future__ import annotations
 
+import sys
+
 import torch
 from sash.kernels.arch_profile import ArchProfile
 
@@ -216,7 +218,8 @@ class PagedFP8Backend(KVCacheBackend):
         dtype: torch.dtype,
     ):
         super().__init__(arch, q_heads, kv_heads, head_dim, dtype)
-        self.uses_sm120_prefill = arch.is_sm120
+        # CuTeDSL prefill imports fcntl, which is unavailable on Windows.
+        self.uses_sm120_prefill = arch.is_sm120 and sys.platform != "win32"
 
     def init_executor_state(self, ex, max_seq_len: int, device) -> None:
         from sash.kernels import paged_kv as _pkv
