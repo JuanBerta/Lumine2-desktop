@@ -2,7 +2,7 @@
 
 在 Windows 本机用 NVIDIA CUDA 运行 Lumine2。通过 Pudding UI 准备运行环境、下载或导入模型、启动游戏控制。
 
-**[下载 Windows x64 EXE（v1.0.5 预览版）](https://github.com/zaodonganqi/Lumine2-desktop/releases/download/v1.0.5/Lumine2-Desktop-1.0.5-windows-x64.exe)** · [发布说明与校验值](https://github.com/zaodonganqi/Lumine2-desktop/releases/tag/v1.0.5) · [构建指南](docs/build-windows.md)
+**[下载 Windows x64 EXE](https://github.com/zaodonganqi/Lumine2-desktop/releases)** · [构建指南](docs/build-windows.md)
 
 ![Lumine2 桌面端的环境与模型面板](docs/windows-desktop.png)
 
