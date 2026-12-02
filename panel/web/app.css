@@ -7,9 +7,24 @@
   --warm: color-mix(in srgb, var(--accent) 11%, var(--surface));
   color-scheme: only light;
   scrollbar-color: var(--border-strong) transparent;
-  scrollbar-gutter: stable;
 }
-.workspace { min-height: 100%; background: var(--subtle); }
+.workspace {
+  height: 100dvh;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  background: var(--subtle);
+}
+.workspace-page { overflow-y: auto; scrollbar-gutter: stable; }
+.workspace-credit {
+  padding: 6px 24px 8px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.workspace-credit a {
+  text-decoration: underline;
+  transition: color var(--motion-fast);
+}
 .workspace-header {
   position: sticky;
   top: 0;
@@ -184,6 +199,7 @@ main > .notice { margin: 0 0 14px; }
 @media (max-width: 620px) {
   .workspace-header { grid-template-columns: minmax(0, 1fr); }
   .workspace-header > nav { grid-column: 1 / -1; grid-row: 2; justify-self: start; }
+  .workspace-credit { padding-inline: 13px; }
   main { padding: 22px 13px 36px; }
   .page-heading { align-items: start; flex-direction: column; }
   .surface { padding: 15px; }

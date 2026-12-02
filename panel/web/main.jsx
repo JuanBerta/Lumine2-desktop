@@ -453,26 +453,31 @@ function App() {
   const runtimeNeeded = setup?.runtime?.state === 'needed';
   const modelNeeded = setup?.model.state !== 'ok';
   return <div className="workspace">
-    <header className="workspace-header">
-      <div className="brand">
-        <img src={brandIconUrl} alt="" width="28" height="28" />
-        <div className="brand-label">
-          <span>{productName}</span>
-          {snapshot?.version && <small className="brand-version">v{snapshot.version}</small>}
+    <div className="workspace-page">
+      <header className="workspace-header">
+        <div className="brand">
+          <img src={brandIconUrl} alt="" width="28" height="28" />
+          <div className="brand-label">
+            <span>{productName}</span>
+            {snapshot?.version && <small className="brand-version">v{snapshot.version}</small>}
+          </div>
         </div>
-      </div>
-      <SlidingTabs items={tabs} value={view} onChange={setView} ariaLabel={productName + '面板'} />
-    </header>
-    <main>
-      {error && <div className="notice error" role="alert">{error}</div>}
-      {offline && <div className="notice error" role="alert">面板连接中断。请重新打开「{productName}.exe」。</div>}
-      <MotionSwitch viewKey={view}>
-        {view === 'setup'
-          ? <Setup setup={setup} server={snapshot?.server} blocked={blocked} perform={perform} open={setDialog} start={launch} />
-          : <Play snapshot={snapshot} settings={settings} setSettings={setSettings} blocked={blocked} perform={perform}
-            runtimeNeeded={runtimeNeeded} modelNeeded={modelNeeded} showSetup={() => setView('setup')} />}
-      </MotionSwitch>
-    </main>
+        <SlidingTabs items={tabs} value={view} onChange={setView} ariaLabel={productName + '面板'} />
+      </header>
+      <main>
+        {error && <div className="notice error" role="alert">{error}</div>}
+        {offline && <div className="notice error" role="alert">面板连接中断。请重新打开「{productName}.exe」。</div>}
+        <MotionSwitch viewKey={view}>
+          {view === 'setup'
+            ? <Setup setup={setup} server={snapshot?.server} blocked={blocked} perform={perform} open={setDialog} start={launch} />
+            : <Play snapshot={snapshot} settings={settings} setSettings={setSettings} blocked={blocked} perform={perform}
+              runtimeNeeded={runtimeNeeded} modelNeeded={modelNeeded} showSetup={() => setView('setup')} />}
+        </MotionSwitch>
+      </main>
+    </div>
+    <footer className="workspace-credit">
+      made by <a href="https://github.com/zaodonganqi" target="_blank" rel="noreferrer">躁动的氨气</a>
+    </footer>
     <ConfirmDialog open={dialog === 'prepare-runtime'} title="准备首次运行" confirmLabel="下载并启动" onClose={() => setDialog(null)} onConfirm={() => {
       setDialog(null);
       void prepareForStart('runtime');

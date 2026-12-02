@@ -370,6 +370,21 @@ internal sealed class LumineWindow : Form
         }
         try
         {
+            const string creditReady = @"(() => {
+                const credit = document.querySelector('.workspace-credit');
+                const link = credit?.querySelector('a');
+                const page = document.querySelector('.workspace-page');
+                if (!credit || !link || !page) return false;
+                const bounds = credit.getBoundingClientRect();
+                return credit.textContent.trim() === 'made by 躁动的氨气'
+                    && link.textContent.trim() === '躁动的氨气'
+                    && link.href === 'https://github.com/zaodonganqi'
+                    && link.target === '_blank'
+                    && getComputedStyle(link).textDecorationLine.includes('underline')
+                    && link.getBoundingClientRect().left < 120
+                    && Math.abs(bounds.bottom - window.innerHeight) < 2
+                    && page.getBoundingClientRect().bottom <= bounds.top + 1;
+            })()";
             for (int i = 0; i < 120; i++)
             {
                 string json = await view.CoreWebView2.ExecuteScriptAsync("document.body.textContent");
@@ -392,6 +407,7 @@ internal sealed class LumineWindow : Form
                         " && document.querySelector('.brand img')?.naturalWidth > 0" +
                         " && document.querySelector('.brand-version')?.textContent === " +
                         new JavaScriptSerializer().Serialize("v" + LauncherBrand.Version));
+                    await WaitForWebCondition(creditReady);
                     await CaptureView("");
                     if (onlineFirstRun)
                     {
@@ -414,11 +430,19 @@ internal sealed class LumineWindow : Form
                     await ClickWebButton("游戏控制");
                     await WaitForWebCondition("document.querySelector('[data-ui=select-trigger]') !== null");
                     await Task.Delay(420);
+                    await WaitForWebCondition(creditReady);
                     await CaptureView("-play-narrow");
                     await view.CoreWebView2.ExecuteScriptAsync("document.querySelector('[data-ui=select-trigger]').click()");
                     await WaitForWebCondition("document.querySelector('[data-ui=select-trigger][aria-expanded=true]') !== null");
                     await Task.Delay(360);
                     await CaptureView("-select");
+                    await view.CoreWebView2.ExecuteScriptAsync(
+                        "document.querySelector('[data-ui=select-trigger]').click(); " +
+                        "const page = document.querySelector('.workspace-page'); page.scrollTop = page.scrollHeight;");
+                    await WaitForWebCondition("document.querySelector('.workspace-page').scrollTop > 0");
+                    await WaitForWebCondition(creditReady);
+                    await Task.Delay(360);
+                    await CaptureView("-play-scroll");
                     File.WriteAllText(verification, text, Encoding.UTF8);
                     Close();
                     return;
