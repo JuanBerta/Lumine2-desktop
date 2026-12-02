@@ -70,12 +70,15 @@ def game_log_overlay(game):
 
 
 def _show_overlay(game, tail, stop):
+    hwnd = game.game_hwnd
+    if not hwnd:
+        raise RuntimeError("game window is not attached")
     root = Path(os.environ.get("LUMINE_HOME") or Path(__file__).resolve().parents[3])
     desktop = root / "Lumine2.exe"
     if not desktop.is_file():
         raise FileNotFoundError("the packaged Lumine2 desktop host is required for the game overlay")
     process = subprocess.Popen(
-        [str(desktop), "--game-overlay", str(game.game_hwnd)],
+        [str(desktop), "--game-overlay", str(hwnd)],
         cwd=root,
         stdin=subprocess.PIPE,
         stderr=subprocess.PIPE,

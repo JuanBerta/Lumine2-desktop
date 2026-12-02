@@ -73,6 +73,7 @@ def _execute_batch(game, action, timing, release_keys, next_response=None):
 
 
 def run_loop(game, model_client, args, fout, *, system_prompt, overlay_log=None):
+    """Run inference and actions on the game capture prepared by the CLI."""
     from lumine2_client.env.game_env import GameFocusLost
     from lumine2_client.model.action_protocol import parse_output
     from lumine2_client.model.inference import infer_action, error_details, process_frame, cancelled_record
@@ -159,8 +160,6 @@ def run_loop(game, model_client, args, fout, *, system_prompt, overlay_log=None)
         return thought, action, record
 
     try:
-        model_client.reset()
-        game.reset()
         pending = submit_observation()
         while True:
             game._check_stop()

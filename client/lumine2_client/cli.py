@@ -147,9 +147,13 @@ def run_evaluation(run_loop, argv=None):
                                   monitor_index=args.monitor_index, stop_event=stop.event,
                                   process_name=args.process_name)
             try:
-                overlay = game_log_overlay(game) if args.log_overlay else nullcontext()
-                with overlay as overlay_log, save_path.open("a", encoding="utf-8") as fout:
-                    run_loop(game, model, args, fout, system_prompt=system_prompt, overlay_log=overlay_log)
+                with save_path.open("a", encoding="utf-8") as fout:
+                    model.reset()
+                    game.reset()
+                    # The overlay needs the HWND selected by game.reset().
+                    overlay = game_log_overlay(game) if args.log_overlay else nullcontext()
+                    with overlay as overlay_log:
+                        run_loop(game, model, args, fout, system_prompt=system_prompt, overlay_log=overlay_log)
             finally:
                 game.close()
     except KeyboardInterrupt:

@@ -1,6 +1,6 @@
 """Package relocation must preserve entry points, configuration and prompts."""
 
-from contextlib import redirect_stdout
+from contextlib import contextmanager, nullcontext, redirect_stdout
 import io
 import json
 import os
@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -52,6 +52,43 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(args.instruction, "override")
         self.assertEqual(args.process_name, "Test.exe")
         self.assertTrue(args.handoff_release_keys)
+
+    @unittest.skipUnless(sys.platform == "win32", "the game client requires Windows")
+    def test_overlay_starts_after_the_client_attaches_to_the_game(self):
+        from lumine2_client.env import game_env, log_overlay
+
+        game = Mock(game_hwnd=None)
+        game.reset.side_effect = lambda: setattr(game, "game_hwnd", 12345)
+        model = Mock(mode="reasoning")
+        model.check_server_config.return_value = {"reasoning_history_rounds": 15}
+        stop = Mock()
+        stop.call.side_effect = lambda function, *args, **kwargs: function(*args, **kwargs)
+        tail = object()
+
+        @contextmanager
+        def check_overlay(attached_game):
+            self.assertIs(attached_game, game)
+            self.assertEqual(attached_game.game_hwnd, 12345)
+            yield tail
+
+        loop = Mock()
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            redirect_stdout(io.StringIO()),
+            patch.object(cli, "StopController", return_value=nullcontext(stop)),
+            patch.object(client, "make_model_client", return_value=nullcontext(model)),
+            patch.object(game_env, "GeneralGameEnv", return_value=game),
+            patch.object(log_overlay, "game_log_overlay", check_overlay),
+        ):
+            cli.run_evaluation(loop, [
+                "--game", "genshin_impact_cn", "--log-overlay", "--start-delay", "0",
+                "--execution-data-path", str(Path(directory) / "run.jsonl"),
+            ])
+
+        game.reset.assert_called_once_with()
+        game.close.assert_called_once_with()
+        loop.assert_called_once()
+        self.assertIs(loop.call_args.kwargs["overlay_log"], tail)
 
     def test_existing_launch_script_and_module_entry_have_the_same_options(self):
         outputs = []
